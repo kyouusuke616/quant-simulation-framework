@@ -68,10 +68,13 @@ from simulation.base import BaseStochasticSimulator
 # the increment, the running log sum and the e*e product, plus about two
 # vectors allocated inside Generator.standard_t (normal and gamma draws).
 _WORK_VECTORS = 8
-# generate_terminal reuses _WORK_VECTORS per batch path: tracemalloc measured
-# a peak of output + ~6.0 batch-length float64 vectors with the default hook
-# and ~7.0 with an (n_batch,) array hook (NumPy 2.x, CPython; independent of
-# steps), so 8 holds with ~1 vector of slack.
+# Batch-length float64 vectors counted by generate_terminal (on top of the
+# 8 n_sims output). tracemalloc (NumPy 2.5, CPython 3.13; independent of
+# steps) measured ~6.0 (default or scalar hook) and ~7.0 (array hook) for
+# batches >= 32768, but ~7.0-7.5 and ~8.0-8.25 below that size (NumPy only
+# elides temporaries of at least 256 KiB). 9 covers all measured cases.
+# Separate from _WORK_VECTORS so the generate_paths check is unchanged.
+_TERMINAL_WORK_VECTORS = 9
 _DEFAULT_MAX_BATCH = 100_000
 _RNG_CONVENTION = ("NumPy default_rng/PCG64; single stream; standard_t per step "
                    "(same order as backtest.garch.simulate_cumulative)")
@@ -414,7 +417,7 @@ class GarchTSimulator(BaseStochasticSimulator):
 
         ``batch_size=None`` picks ``min(n_sims, 100_000)`` reduced to fit
         ``MAX_WORKING_BYTES``; the output ``8 * n_sims`` bytes plus
-        ``_WORK_VECTORS`` float64 vectors of the batch length must fit
+        ``_TERMINAL_WORK_VECTORS`` float64 vectors of the batch length must fit
         the budget, checked before allocating. Non-finite log prices or prices
         that overflow or underflow to zero raise ``ValueError``.
         """
@@ -423,14 +426,14 @@ class GarchTSimulator(BaseStochasticSimulator):
         n = self.n_sims
         output_bytes = 8 * n
         if batch_size is None:
-            room = (self.MAX_WORKING_BYTES - output_bytes) // (8 * _WORK_VECTORS)
+            room = (self.MAX_WORKING_BYTES - output_bytes) // (8 * _TERMINAL_WORK_VECTORS)
             batch = int(min(n, _DEFAULT_MAX_BATCH, max(room, 1)))
         else:
             if (isinstance(batch_size, bool) or not isinstance(batch_size, Integral)
                     or batch_size <= 0):
                 raise ValueError("batch_size must be a positive integer or None")
             batch = int(min(batch_size, n))
-        required = output_bytes + 8 * _WORK_VECTORS * batch
+        required = output_bytes + 8 * _TERMINAL_WORK_VECTORS * batch
         if required > self.MAX_WORKING_BYTES:
             raise ValueError(
                 f"GARCH terminal arrays require {required} bytes (output "

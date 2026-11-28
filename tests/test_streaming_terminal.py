@@ -233,7 +233,7 @@ def _check_memory(make: Callable[[int], Any], work_vectors: int) -> tuple[int, i
 
 
 def test_garch_terminal_memory_independent_of_steps() -> None:
-    _check_memory(lambda steps: _garch(N_MEM, 5, days=steps), garch_module._WORK_VECTORS)
+    _check_memory(lambda steps: _garch(N_MEM, 5, days=steps), garch_module._TERMINAL_WORK_VECTORS)
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)

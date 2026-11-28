@@ -9,11 +9,12 @@ Usage (from the repository root)::
 
 What is measured, per case (one case at a time, sequentially, in this process):
 
-* **Time**: ``time.perf_counter`` around the sampling call only (simulator
-  construction excluded), after one untimed warm-up call. ``--repeats`` timed
-  calls, each on a freshly constructed simulator with the same seed (the same
-  work every repeat). Reported: median, min, max, interquartile range and
-  sample standard deviation, in seconds.
+* **Time**: ``time.perf_counter`` around one call of the case, which
+  constructs a fresh simulator with the same seed (the same work every
+  repeat) and samples; construction is included but costs ~0.1 ms, far below
+  every measured median. One untimed warm-up call precedes ``--repeats``
+  timed calls. Reported: median, min, max, interquartile range (the full
+  range when ``repeats < 4``) and sample standard deviation, in seconds.
 * **Peak memory**: one extra call under ``tracemalloc`` (not timed, because
   tracing slows allocation). ``tracemalloc`` sees the Python and NumPy
   allocations (NumPy registers its data buffers), not the full process RSS,
@@ -40,7 +41,6 @@ import argparse
 import datetime as _dt
 import gc
 import json
-import math
 import os
 import platform
 import statistics
@@ -61,7 +61,7 @@ import numpy as np  # noqa: E402
 import scipy  # noqa: E402
 
 from simulation.base import BaseStochasticSimulator  # noqa: E402
-from simulation.garch import _WORK_VECTORS as GARCH_WORK_VECTORS  # noqa: E402
+from simulation.garch import _TERMINAL_WORK_VECTORS as GARCH_TERMINAL_VECTORS  # noqa: E402
 from simulation.garch import GarchTSimulator  # noqa: E402
 from simulation.gbm import GbmSimulator  # noqa: E402
 from simulation.heston import _WORK_VECTORS as HESTON_WORK_VECTORS  # noqa: E402
@@ -175,9 +175,9 @@ def _est_garch_paths(c: dict[str, Any]) -> int:
 
 
 def _est_garch_terminal(c: dict[str, Any]) -> int:
-    # Same check as GarchTSimulator.generate_terminal: output + _WORK_VECTORS
+    # Same check as GarchTSimulator.generate_terminal: output + _TERMINAL_WORK_VECTORS
     # vectors of one batch.
-    return 8 * c["n_sims"] + 8 * GARCH_WORK_VECTORS * min(c["batch_size"], c["n_sims"])
+    return 8 * c["n_sims"] + 8 * GARCH_TERMINAL_VECTORS * min(c["batch_size"], c["n_sims"])
 
 
 def _has_garch_terminal() -> bool:
@@ -268,7 +268,7 @@ def _cases() -> list[Case]:
             f"garch_terminal{suffix}", "GarchTSimulator.generate_terminal (streamed, E8.2)",
             dict(st, steps=steps), _est_garch_terminal,
             lambda c: _garch(c).generate_terminal(batch_size=c["batch_size"]),
-            "8*n_sims + _WORK_VECTORS (8) vectors of batch_size (independent of steps)",
+            "8*n_sims + _TERMINAL_WORK_VECTORS (9) vectors of batch_size (independent of steps)",
             available=_has_garch_terminal))
     m = {"steps": PATH_STEPS, "n_sims": MULTI_PATH_SIMS, "n_assets": MULTI_ASSETS,
          "seed": SEED}
@@ -409,7 +409,7 @@ def run_case(case: Case, repeats: int, smoke: bool) -> dict[str, Any]:
         **summary,
         "ns_per_path_step": 1e9 * summary["median_s"] / n_elem,
         "tracemalloc_peak_bytes": int(peak),
-        "peak_over_estimate": peak / estimate if estimate else math.nan,
+        "peak_over_estimate": peak / estimate if estimate else None,
     })
     return record
 
@@ -455,7 +455,11 @@ def main(argv: list[str] | None = None) -> int:
     results = []
     for case in selected:
         print(f"running {case.name} ...", file=sys.stderr, flush=True)
-        rec = run_case(case, 1 if args.smoke else args.repeats, args.smoke)
+        try:
+            rec = run_case(case, 1 if args.smoke else args.repeats, args.smoke)
+        except Exception as exc:  # keep the other cases' results
+            rec = {"case": case.name, "status": "error",
+                   "error": f"{type(exc).__name__}: {exc}"}
         results.append(rec)
         if rec["status"] == "ok":
             print(f"  median {rec['median_s']:.4f} s  peak "
