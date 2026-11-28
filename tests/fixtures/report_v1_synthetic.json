@@ -1,0 +1,1706 @@
+{
+  "calibration_sensitivity": {
+    "assumptions": [
+      "Constant-parameter normal GBM in each scenario; historical price drift is not risk-neutral drift.",
+      "Drift shifts and volatility multipliers are user-selected sensitivity hypotheses, not statistically estimated uncertainty bounds.",
+      "Ranges are minima/maxima over nine scenarios, not confidence intervals or guaranteed future price ranges.",
+      "Conditional terminal quantiles describe the price distribution within each scenario.",
+      "No Monte Carlo sampling is used; Monte Carlo error and the confidence interval of a simulated mean are separate quantities.",
+      "The grid does not estimate parameter covariance, regime changes, or model error; zero fitted volatility stays zero under relative shocks."
+    ],
+    "baseline": {
+      "lower_quantile": 85.81626643019507,
+      "mean": 112.82772764536956,
+      "mu": 0.15069438580475183,
+      "mu_shift": 0.0,
+      "quantiles": {
+        "0.05": 85.81626643019507,
+        "0.5": 111.41559429697014,
+        "0.95": 144.65130177440682
+      },
+      "sigma": 0.22445328161788827,
+      "sigma_multiplier": 1.0,
+      "var": 18.822586795429913
+    },
+    "configuration": {
+      "alpha": 0.95,
+      "horizon": 0.5,
+      "mu": 0.15069438580475183,
+      "mu_delta": 0.02,
+      "s0": 104.63885322562498,
+      "sigma": 0.22445328161788827,
+      "sigma_relative_delta": 0.2
+    },
+    "method": "analytic_gbm_parameter_scenario_grid",
+    "ranges": {
+      "mean": {
+        "max": 113.96166515993262,
+        "min": 111.70507299759457
+      },
+      "quantiles": {
+        "0.05": {
+          "max": 91.73962985608749,
+          "min": 80.19451395239109
+        },
+        "0.5": {
+          "max": 113.04674855820576,
+          "min": 109.69739079550502
+        },
+        "0.95": {
+          "max": 153.08541846542977,
+          "min": 136.54420658713357
+        }
+      },
+      "var": {
+        "max": 24.444339273233894,
+        "min": 12.899223369537495
+      }
+    },
+    "scenarios": [
+      {
+        "lower_quantile": 89.92306347458972,
+        "mean": 111.70507299759457,
+        "mu": 0.13069438580475184,
+        "mu_shift": -0.02,
+        "quantiles": {
+          "0.05": 89.92306347458972,
+          "0.5": 110.80827295839559,
+          "0.95": 136.54420658713357
+        },
+        "sigma": 0.17956262529431063,
+        "sigma_multiplier": 0.8,
+        "var": 14.71578975103526
+      },
+      {
+        "lower_quantile": 84.96238031218896,
+        "mean": 111.70507299759457,
+        "mu": 0.13069438580475184,
+        "mu_shift": -0.02,
+        "quantiles": {
+          "0.05": 84.96238031218896,
+          "0.5": 110.30699061078006,
+          "0.95": 143.21199727335224
+        },
+        "sigma": 0.22445328161788827,
+        "sigma_multiplier": 1.0,
+        "var": 19.67647291343603
+      },
+      {
+        "lower_quantile": 80.19451395239109,
+        "mean": 111.70507299759457,
+        "mu": 0.13069438580475184,
+        "mu_shift": -0.02,
+        "quantiles": {
+          "0.05": 80.19451395239109,
+          "0.5": 109.69739079550502,
+          "0.95": 150.05412408242367
+        },
+        "sigma": 0.26934393794146594,
+        "sigma_multiplier": 1.2,
+        "var": 24.444339273233894
+      },
+      {
+        "lower_quantile": 90.82680528722958,
+        "mean": 112.82772764536956,
+        "mu": 0.15069438580475183,
+        "mu_shift": 0.0,
+        "quantiles": {
+          "0.05": 90.82680528722958,
+          "0.5": 111.92191461593555,
+          "0.95": 137.9164986777094
+        },
+        "sigma": 0.17956262529431063,
+        "sigma_multiplier": 0.8,
+        "var": 13.81204793839541
+      },
+      {
+        "lower_quantile": 85.81626643019507,
+        "mean": 112.82772764536956,
+        "mu": 0.15069438580475183,
+        "mu_shift": 0.0,
+        "quantiles": {
+          "0.05": 85.81626643019507,
+          "0.5": 111.41559429697014,
+          "0.95": 144.65130177440682
+        },
+        "sigma": 0.22445328161788827,
+        "sigma_multiplier": 1.0,
+        "var": 18.822586795429913
+      },
+      {
+        "lower_quantile": 81.00048221684625,
+        "mean": 112.82772764536956,
+        "mu": 0.15069438580475183,
+        "mu_shift": 0.0,
+        "quantiles": {
+          "0.05": 81.00048221684625,
+          "0.5": 110.7998679016971,
+          "0.95": 151.56219310112047
+        },
+        "sigma": 0.26934393794146594,
+        "sigma_multiplier": 1.2,
+        "var": 23.638371008778734
+      },
+      {
+        "lower_quantile": 91.73962985608749,
+        "mean": 113.96166515993262,
+        "mu": 0.17069438580475182,
+        "mu_shift": 0.02,
+        "quantiles": {
+          "0.05": 91.73962985608749,
+          "0.5": 113.04674855820576,
+          "0.95": 139.30258253308392
+        },
+        "sigma": 0.17956262529431063,
+        "sigma_multiplier": 0.8,
+        "var": 12.899223369537495
+      },
+      {
+        "lower_quantile": 86.67873424635808,
+        "mean": 113.96166515993262,
+        "mu": 0.17069438580475182,
+        "mu_shift": 0.02,
+        "quantiles": {
+          "0.05": 86.67873424635808,
+          "0.5": 112.53533963543664,
+          "0.95": 146.10507152618212
+        },
+        "sigma": 0.22445328161788827,
+        "sigma_multiplier": 1.0,
+        "var": 17.96011897926691
+      },
+      {
+        "lower_quantile": 81.8145505970238,
+        "mean": 113.96166515993262,
+        "mu": 0.17069438580475182,
+        "mu_shift": 0.02,
+        "quantiles": {
+          "0.05": 81.8145505970238,
+          "0.5": 111.91342508701297,
+          "0.95": 153.08541846542977
+        },
+        "sigma": 0.26934393794146594,
+        "sigma_multiplier": 1.2,
+        "var": 22.82430262860119
+      }
+    ],
+    "units": {
+      "horizon": "years",
+      "mean_quantiles_var": "asset_price_currency",
+      "mu": "year^-1",
+      "mu_delta": "year^-1",
+      "s0": "asset_price_currency",
+      "sigma": "year^-1/2",
+      "sigma_relative_delta": "fraction"
+    }
+  },
+  "conventions": {
+    "convergence": "nested prefixes of the same terminal sample",
+    "horizon_unit": "years",
+    "quantile_method": "linear",
+    "rng": "NumPy default_rng/PCG64",
+    "terminal_variance_ddof": 1,
+    "undefined_values": "null (N=1 variance or zero-reference relative error)"
+  },
+  "convergence": [
+    {
+      "mean": {
+        "absolute_error": 8.186818771731438,
+        "estimate": 121.014546417101,
+        "relative_error": 0.0725603443637857,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 12.74243645173687,
+      "n_sims": 2,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 19.742586674446358,
+          "estimate": 105.55885310464143,
+          "relative_error": 0.2300564624365875,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 9.59895212013086,
+          "estimate": 121.014546417101,
+          "relative_error": 0.08615447577783011,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 8.181062044846243,
+          "estimate": 136.47023972956057,
+          "relative_error": 0.05655712699775869,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 265.08397412419765,
+        "estimate": 589.8233475773027,
+        "relative_error": 0.8162976090808954,
+        "theoretical": 324.73937345310503
+      }
+    },
+    {
+      "mean": {
+        "absolute_error": 8.971437038895203,
+        "estimate": 121.79916468426477,
+        "relative_error": 0.0795144706547087,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 10.40415579553198,
+      "n_sims": 3,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 19.977972154595477,
+          "estimate": 105.79423858479055,
+          "relative_error": 0.23279936293716552,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 11.952806921622127,
+          "estimate": 123.36840121859227,
+          "relative_error": 0.1072812741972438,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 7.9456765646971235,
+          "estimate": 136.7056252097097,
+          "relative_error": 0.05492986559560264,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 27.980822188952516,
+        "estimate": 296.7585512641525,
+        "relative_error": 0.08616393476226612,
+        "theoretical": 324.73937345310503
+      }
+    },
+    {
+      "mean": {
+        "absolute_error": 6.0684537158995795,
+        "estimate": 118.89618136126914,
+        "relative_error": 0.05378512749076559,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 9.01026322386179,
+      "n_sims": 4,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 18.977139049193525,
+          "estimate": 104.7934054793886,
+          "relative_error": 0.22113685247108678,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 5.362222008467143,
+          "estimate": 116.77781630543728,
+          "relative_error": 0.04812811027309634,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 8.686633453092526,
+          "estimate": 135.9646683213143,
+          "relative_error": 0.06005223144579715,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 93.19109058264075,
+        "estimate": 231.54828287046428,
+        "relative_error": 0.2869719479707572,
+        "theoretical": 324.73937345310503
+      }
+    },
+    {
+      "mean": {
+        "absolute_error": 13.504429996860324,
+        "estimate": 126.33215764222989,
+        "relative_error": 0.11969070261971676,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 6.811118782162684,
+      "n_sims": 7,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 19.92899068088066,
+          "estimate": 105.74525711107573,
+          "relative_error": 0.23222859150009,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 11.952806921622127,
+          "estimate": 123.36840121859227,
+          "relative_error": 0.1072812741972438,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 2.564626481954633,
+          "estimate": 147.21592825636145,
+          "relative_error": 0.017729715878771254,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 23.37944709099753,
+        "estimate": 301.3599263621075,
+        "relative_error": 0.07199449466934969,
+        "theoretical": 324.73937345310503
+      }
+    },
+    {
+      "mean": {
+        "absolute_error": 7.126105665018002,
+        "estimate": 119.95383331038757,
+        "relative_error": 0.06315917030090482,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 5.433393159252287,
+      "n_sims": 11,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 12.90025304687282,
+          "estimate": 98.71651947706789,
+          "relative_error": 0.15032410035416982,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 5.138986173309149,
+          "estimate": 116.55458047027929,
+          "relative_error": 0.046124478406600396,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 1.441597015719907,
+          "estimate": 146.09289879012672,
+          "relative_error": 0.009966014809657033,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 27.237162034606854,
+        "estimate": 297.5022114184982,
+        "relative_error": 0.08387391323996662,
+        "theoretical": 324.73937345310503
+      }
+    },
+    {
+      "mean": {
+        "absolute_error": 0.10204265579777427,
+        "estimate": 112.92977030116734,
+        "relative_error": 0.0009044111578539098,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 4.247478817245623,
+      "n_sims": 18,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 4.427698216514088,
+          "estimate": 90.24396464670916,
+          "relative_error": 0.05159509264034086,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 0.20246646145474756,
+          "estimate": 111.61806075842489,
+          "relative_error": 0.0018172183412232938,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 0.523704550190871,
+          "estimate": 144.12759722421595,
+          "relative_error": 0.0036204620612929057,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 4.594802510915429,
+        "estimate": 320.1445709421896,
+        "relative_error": 0.014149200517500397,
+        "theoretical": 324.73937345310503
+      }
+    },
+    {
+      "mean": {
+        "absolute_error": 2.3434691926974978,
+        "estimate": 115.17119683806706,
+        "relative_error": 0.020770330499460993,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 3.405559391081342,
+      "n_sims": 28,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 6.76655562845319,
+          "estimate": 92.58282205864826,
+          "relative_error": 0.07884933602835381,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 0.20246646145474756,
+          "estimate": 111.61806075842489,
+          "relative_error": 0.0018172183412232938,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 2.2838691153959303,
+          "estimate": 146.93517088980275,
+          "relative_error": 0.01578879061149255,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 21.558373759005917,
+        "estimate": 346.29774721211095,
+        "relative_error": 0.0663866950587657,
+        "theoretical": 324.73937345310503
+      }
+    },
+    {
+      "mean": {
+        "absolute_error": 0.26396655743160125,
+        "estimate": 112.56376108793796,
+        "relative_error": 0.0023395539637320207,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 2.748104519918737,
+      "n_sims": 43,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 0.004175191096706499,
+          "estimate": 85.82044162129178,
+          "relative_error": 4.8652677055144264e-05,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 0.029408599247460643,
+          "estimate": 111.38618569772268,
+          "relative_error": 0.0002639540670498437,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 1.5766707802370945,
+          "estimate": 143.07463099416972,
+          "relative_error": 0.010899803602846352,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 24.604313445020352,
+        "estimate": 349.3436868981254,
+        "relative_error": 0.07576633896712685,
+        "theoretical": 324.73937345310503
+      }
+    },
+    {
+      "mean": {
+        "absolute_error": 1.074191871346713,
+        "estimate": 111.75353577402285,
+        "relative_error": 0.00952063729159751,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 2.1853098227412038,
+      "n_sims": 68,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 0.6987704168299729,
+          "estimate": 85.1174960133651,
+          "relative_error": 0.008142633627604492,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 0.5094233508106925,
+          "estimate": 110.90617094615945,
+          "relative_error": 0.004572280514457084,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 3.5719679996567777,
+          "estimate": 141.07933377475004,
+          "relative_error": 0.02469364572485836,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 7.033998743296195,
+        "estimate": 331.7733721964012,
+        "relative_error": 0.021660443168625997,
+        "theoretical": 324.73937345310503
+      }
+    },
+    {
+      "mean": {
+        "absolute_error": 0.06345554893916017,
+        "estimate": 112.7642720964304,
+        "relative_error": 0.0005624109451056943,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 1.7586233074904414,
+      "n_sims": 105,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 0.9672644074499459,
+          "estimate": 84.84900202274513,
+          "relative_error": 0.01127134106022593,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 0.029408599247460643,
+          "estimate": 111.38618569772268,
+          "relative_error": 0.0002639540670498437,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 1.5902813703810637,
+          "estimate": 146.24158314478788,
+          "relative_error": 0.010993896016651213,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 97.09991819747955,
+        "estimate": 421.8392916505846,
+        "relative_error": 0.2990087625192193,
+        "theoretical": 324.73937345310503
+      }
+    },
+    {
+      "mean": {
+        "absolute_error": 0.06452564286649931,
+        "estimate": 112.89225328823606,
+        "relative_error": 0.0005718952620344422,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 1.4071667032770552,
+      "n_sims": 164,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 0.8009560781027858,
+          "estimate": 85.01531035209229,
+          "relative_error": 0.009333382951987336,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 0.32212480290863255,
+          "estimate": 111.73771909987877,
+          "relative_error": 0.002891200329192989,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 1.922157973704401,
+          "estimate": 146.57345974811122,
+          "relative_error": 0.013288217597254204,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 44.02391929832743,
+        "estimate": 368.76329275143246,
+        "relative_error": 0.1355669281190038,
+        "theoretical": 324.73937345310503
+      }
+    },
+    {
+      "mean": {
+        "absolute_error": 0.2147487834077424,
+        "estimate": 112.61297886196182,
+        "relative_error": 0.001903333408279943,
+        "theoretical": 112.82772764536956
+      },
+      "mean_standard_error": 1.1262829029827237,
+      "n_sims": 256,
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 0.15818692314697103,
+          "estimate": 85.6580795070481,
+          "relative_error": 0.0018433209661439175,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 0.04340269345206593,
+          "estimate": 111.37219160351808,
+          "relative_error": 0.0003895567198284579,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 1.1207925214371528,
+          "estimate": 143.53050925296967,
+          "relative_error": 0.007748236674600427,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 5.929981006063201,
+        "estimate": 330.66935445916823,
+        "relative_error": 0.018260739198351437,
+        "theoretical": 324.73937345310503
+      }
+    }
+  ],
+  "environment": {
+    "matplotlib": "3.11.2",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1",
+    "python": "3.13.18",
+    "scipy": "1.18.1",
+    "yfinance": "1.8.0"
+  },
+  "historical_data": {
+    "count": 80,
+    "first_date": "2026-01-05T00:00:00",
+    "interval": "1d",
+    "last_date": "2026-04-24T00:00:00",
+    "observations": [
+      {
+        "close": 100.60180360540649,
+        "date": "2026-01-05T00:00:00"
+      },
+      {
+        "close": 101.8177209536897,
+        "date": "2026-01-06T00:00:00"
+      },
+      {
+        "close": 99.9682334948541,
+        "date": "2026-01-07T00:00:00"
+      },
+      {
+        "close": 98.45774362241244,
+        "date": "2026-01-08T00:00:00"
+      },
+      {
+        "close": 100.90405122625047,
+        "date": "2026-01-09T00:00:00"
+      },
+      {
+        "close": 101.2279391677031,
+        "date": "2026-01-12T00:00:00"
+      },
+      {
+        "close": 99.4996179674257,
+        "date": "2026-01-13T00:00:00"
+      },
+      {
+        "close": 99.0217540918347,
+        "date": "2026-01-14T00:00:00"
+      },
+      {
+        "close": 101.69417641631759,
+        "date": "2026-01-15T00:00:00"
+      },
+      {
+        "close": 101.44629259476528,
+        "date": "2026-01-16T00:00:00"
+      },
+      {
+        "close": 99.79537806114051,
+        "date": "2026-01-19T00:00:00"
+      },
+      {
+        "close": 100.8541311812571,
+        "date": "2026-01-20T00:00:00"
+      },
+      {
+        "close": 102.17796952902918,
+        "date": "2026-01-21T00:00:00"
+      },
+      {
+        "close": 100.07414994476096,
+        "date": "2026-01-22T00:00:00"
+      },
+      {
+        "close": 99.10961786331912,
+        "date": "2026-01-23T00:00:00"
+      },
+      {
+        "close": 101.5254446228633,
+        "date": "2026-01-26T00:00:00"
+      },
+      {
+        "close": 101.29417845558942,
+        "date": "2026-01-27T00:00:00"
+      },
+      {
+        "close": 99.94450125775806,
+        "date": "2026-01-28T00:00:00"
+      },
+      {
+        "close": 100.44447126146108,
+        "date": "2026-01-29T00:00:00"
+      },
+      {
+        "close": 101.93087766742896,
+        "date": "2026-01-30T00:00:00"
+      },
+      {
+        "close": 101.38878880528112,
+        "date": "2026-02-02T00:00:00"
+      },
+      {
+        "close": 99.77906311492357,
+        "date": "2026-02-03T00:00:00"
+      },
+      {
+        "close": 100.96741088281371,
+        "date": "2026-02-04T00:00:00"
+      },
+      {
+        "close": 102.62232447801574,
+        "date": "2026-02-05T00:00:00"
+      },
+      {
+        "close": 100.48659424176607,
+        "date": "2026-02-06T00:00:00"
+      },
+      {
+        "close": 100.11429832214978,
+        "date": "2026-02-09T00:00:00"
+      },
+      {
+        "close": 100.94332433594484,
+        "date": "2026-02-10T00:00:00"
+      },
+      {
+        "close": 102.83544619190333,
+        "date": "2026-02-11T00:00:00"
+      },
+      {
+        "close": 100.31852365289046,
+        "date": "2026-02-12T00:00:00"
+      },
+      {
+        "close": 99.5746528520616,
+        "date": "2026-02-13T00:00:00"
+      },
+      {
+        "close": 101.52111899188922,
+        "date": "2026-02-16T00:00:00"
+      },
+      {
+        "close": 101.516699222903,
+        "date": "2026-02-17T00:00:00"
+      },
+      {
+        "close": 99.68115546680133,
+        "date": "2026-02-18T00:00:00"
+      },
+      {
+        "close": 100.72358621801767,
+        "date": "2026-02-19T00:00:00"
+      },
+      {
+        "close": 103.13310709077896,
+        "date": "2026-02-20T00:00:00"
+      },
+      {
+        "close": 101.07609284313148,
+        "date": "2026-02-23T00:00:00"
+      },
+      {
+        "close": 100.80618650199177,
+        "date": "2026-02-24T00:00:00"
+      },
+      {
+        "close": 100.98911630942797,
+        "date": "2026-02-25T00:00:00"
+      },
+      {
+        "close": 102.75617287882153,
+        "date": "2026-02-26T00:00:00"
+      },
+      {
+        "close": 101.76860610418402,
+        "date": "2026-02-27T00:00:00"
+      },
+      {
+        "close": 101.08739641075839,
+        "date": "2026-03-02T00:00:00"
+      },
+      {
+        "close": 102.89773215342994,
+        "date": "2026-03-03T00:00:00"
+      },
+      {
+        "close": 103.22538617456844,
+        "date": "2026-03-04T00:00:00"
+      },
+      {
+        "close": 100.9179767229084,
+        "date": "2026-03-05T00:00:00"
+      },
+      {
+        "close": 100.489401660911,
+        "date": "2026-03-06T00:00:00"
+      },
+      {
+        "close": 103.43366442614872,
+        "date": "2026-03-09T00:00:00"
+      },
+      {
+        "close": 101.77168622860431,
+        "date": "2026-03-10T00:00:00"
+      },
+      {
+        "close": 101.31327812100935,
+        "date": "2026-03-11T00:00:00"
+      },
+      {
+        "close": 101.56150639771393,
+        "date": "2026-03-12T00:00:00"
+      },
+      {
+        "close": 102.61039616867802,
+        "date": "2026-03-13T00:00:00"
+      },
+      {
+        "close": 101.46178816894398,
+        "date": "2026-03-16T00:00:00"
+      },
+      {
+        "close": 100.6145371769055,
+        "date": "2026-03-17T00:00:00"
+      },
+      {
+        "close": 102.10122877751976,
+        "date": "2026-03-18T00:00:00"
+      },
+      {
+        "close": 102.66308256374757,
+        "date": "2026-03-19T00:00:00"
+      },
+      {
+        "close": 101.81888540134733,
+        "date": "2026-03-20T00:00:00"
+      },
+      {
+        "close": 101.40297962358211,
+        "date": "2026-03-23T00:00:00"
+      },
+      {
+        "close": 103.16951459209452,
+        "date": "2026-03-24T00:00:00"
+      },
+      {
+        "close": 102.69703467439142,
+        "date": "2026-03-25T00:00:00"
+      },
+      {
+        "close": 101.80456019139304,
+        "date": "2026-03-26T00:00:00"
+      },
+      {
+        "close": 102.09060912581745,
+        "date": "2026-03-27T00:00:00"
+      },
+      {
+        "close": 103.19862672049429,
+        "date": "2026-03-30T00:00:00"
+      },
+      {
+        "close": 101.91220407337154,
+        "date": "2026-03-31T00:00:00"
+      },
+      {
+        "close": 100.96328973160196,
+        "date": "2026-04-01T00:00:00"
+      },
+      {
+        "close": 103.17211229482155,
+        "date": "2026-04-02T00:00:00"
+      },
+      {
+        "close": 104.25561939111051,
+        "date": "2026-04-03T00:00:00"
+      },
+      {
+        "close": 101.41433750776523,
+        "date": "2026-04-06T00:00:00"
+      },
+      {
+        "close": 102.24609394488584,
+        "date": "2026-04-07T00:00:00"
+      },
+      {
+        "close": 102.99245552282974,
+        "date": "2026-04-08T00:00:00"
+      },
+      {
+        "close": 103.89470617570966,
+        "date": "2026-04-09T00:00:00"
+      },
+      {
+        "close": 102.21857508783792,
+        "date": "2026-04-10T00:00:00"
+      },
+      {
+        "close": 102.40678651215467,
+        "date": "2026-04-13T00:00:00"
+      },
+      {
+        "close": 103.93977581552521,
+        "date": "2026-04-14T00:00:00"
+      },
+      {
+        "close": 103.14363390926809,
+        "date": "2026-04-15T00:00:00"
+      },
+      {
+        "close": 102.27557283892462,
+        "date": "2026-04-16T00:00:00"
+      },
+      {
+        "close": 103.45351757064563,
+        "date": "2026-04-17T00:00:00"
+      },
+      {
+        "close": 103.63056194889988,
+        "date": "2026-04-20T00:00:00"
+      },
+      {
+        "close": 103.22286318493259,
+        "date": "2026-04-21T00:00:00"
+      },
+      {
+        "close": 101.45899592483552,
+        "date": "2026-04-22T00:00:00"
+      },
+      {
+        "close": 104.2161076444038,
+        "date": "2026-04-23T00:00:00"
+      },
+      {
+        "close": 104.63885322562498,
+        "date": "2026-04-24T00:00:00"
+      }
+    ],
+    "price_field": "adjusted_close",
+    "requested_period": "fixture",
+    "retrieved_at": "2026-04-24T12:00:00+00:00",
+    "sha256": "234d0cba4c377f3cd8e5de8f5c623897fa4250471592175f604f8b188a3fff94",
+    "source": "deterministic_test_fixture",
+    "ticker": "SYNTHETIC"
+  },
+  "last_price": 104.63885322562498,
+  "model": "single_asset_gbm",
+  "out_of_sample": {
+    "calibration": {
+      "first_date": "2026-01-05T00:00:00",
+      "last_date": "2026-02-27T00:00:00",
+      "log_return_std_ddof": 1,
+      "mean_daily_log_return": 0.0002956790408298697,
+      "mu": 0.10386289606089703,
+      "price_count": 40,
+      "return_count": 39,
+      "sigma": 0.24228816632997113,
+      "std_daily_log_return": 0.015262719850546587,
+      "trading_days_per_year": 252
+    },
+    "evaluation": {
+      "first_origin_date": "2026-02-27T00:00:00",
+      "horizon_trading_days": 1,
+      "horizon_years": 0.003968253968253968,
+      "last_target_date": "2026-04-24T00:00:00",
+      "metrics": {
+        "forecast_count": 40,
+        "mae": 1.1071545508419978,
+        "mae_percent": 1.0821711716565183,
+        "mean_bias": 0.029554034537502005,
+        "nominal_violation_rate": 0.050000000000000044,
+        "observed_violation_rate": 0.025,
+        "rmse": 1.32963519204185,
+        "violation_count": 1
+      },
+      "rows": [
+        {
+          "absolute_percentage_error": 0.7105950840026773,
+          "error": -0.7231627120343802,
+          "lower_quantile": 99.27486404304558,
+          "observed_price": 101.08739641075839,
+          "origin_date": "2026-02-27T00:00:00",
+          "origin_price": 101.76860610418402,
+          "predicted_mean": 101.81055912279277,
+          "predicted_median": 101.7987013970779,
+          "realized_loss": 0.6812096934256289,
+          "target_date": "2026-03-02T00:00:00",
+          "var": 2.493742061138434,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.749638044174133,
+          "error": 1.7686635454677457,
+          "lower_quantile": 98.61034673964063,
+          "observed_price": 102.89773215342994,
+          "origin_date": "2026-03-02T00:00:00",
+          "origin_price": 101.08739641075839,
+          "predicted_mean": 101.1290686079622,
+          "predicted_median": 101.11729025444284,
+          "realized_loss": -1.8103357426715547,
+          "target_date": "2026-03-03T00:00:00",
+          "var": 2.4770496711177543,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.27720293385668554,
+          "error": 0.28523553240130184,
+          "lower_quantile": 100.37632194167885,
+          "observed_price": 103.22538617456844,
+          "origin_date": "2026-03-03T00:00:00",
+          "origin_price": 102.89773215342994,
+          "predicted_mean": 102.94015064216714,
+          "predicted_median": 102.92816135459346,
+          "realized_loss": -0.32765402113849973,
+          "target_date": "2026-03-04T00:00:00",
+          "var": 2.521410211751089,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 2.27653593689285,
+          "error": -2.349963012260474,
+          "lower_quantile": 100.69594711536337,
+          "observed_price": 100.9179767229084,
+          "origin_date": "2026-03-04T00:00:00",
+          "origin_price": 103.22538617456844,
+          "predicted_mean": 103.26793973516888,
+          "predicted_median": 103.25591227048281,
+          "realized_loss": 2.3074094516600354,
+          "target_date": "2026-03-05T00:00:00",
+          "var": 2.5294390592050746,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.46590055906413735,
+          "error": -0.4701774177482463,
+          "lower_quantile": 98.44507851870908,
+          "observed_price": 100.489401660911,
+          "origin_date": "2026-03-05T00:00:00",
+          "origin_price": 100.9179767229084,
+          "predicted_mean": 100.95957907865925,
+          "predicted_median": 100.94782046533547,
+          "realized_loss": 0.4285750619974067,
+          "target_date": "2026-03-06T00:00:00",
+          "var": 2.472898204199325,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 2.8886997404604906,
+          "error": 2.902837084969036,
+          "lower_quantile": 98.02700527745355,
+          "observed_price": 103.43366442614872,
+          "origin_date": "2026-03-06T00:00:00",
+          "origin_price": 100.489401660911,
+          "predicted_mean": 100.53082734117969,
+          "predicted_median": 100.51911866393864,
+          "realized_loss": -2.944262765237724,
+          "target_date": "2026-03-09T00:00:00",
+          "var": 2.4623963834574454,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.6480298054623213,
+          "error": -1.704617618624809,
+          "lower_quantile": 100.89912170819987,
+          "observed_price": 101.77168622860431,
+          "origin_date": "2026-03-09T00:00:00",
+          "origin_price": 103.43366442614872,
+          "predicted_mean": 103.47630384722912,
+          "predicted_median": 103.46425211468213,
+          "realized_loss": 1.6619781975444141,
+          "target_date": "2026-03-10T00:00:00",
+          "var": 2.5345427179488524,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.4916518675224668,
+          "error": -0.5003623959520382,
+          "lower_quantile": 99.27786869197188,
+          "observed_price": 101.31327812100935,
+          "origin_date": "2026-03-10T00:00:00",
+          "origin_price": 101.77168622860431,
+          "predicted_mean": 101.81364051696139,
+          "predicted_median": 101.80178243236108,
+          "realized_loss": 0.45840810759496264,
+          "target_date": "2026-03-11T00:00:00",
+          "var": 2.4938175366324344,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.2037866763493661,
+          "error": 0.20646296218339444,
+          "lower_quantile": 98.8306934352809,
+          "observed_price": 101.56150639771393,
+          "origin_date": "2026-03-11T00:00:00",
+          "origin_price": 101.31327812100935,
+          "predicted_mean": 101.35504343553053,
+          "predicted_median": 101.34323876305616,
+          "realized_loss": -0.24822827670458025,
+          "target_date": "2026-03-12T00:00:00",
+          "var": 2.4825846857284404,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.9915391792725142,
+          "error": 1.0070221269926947,
+          "lower_quantile": 99.07283911620199,
+          "observed_price": 102.61039616867802,
+          "origin_date": "2026-03-12T00:00:00",
+          "origin_price": 101.56150639771393,
+          "predicted_mean": 101.60337404168533,
+          "predicted_median": 101.5915404465114,
+          "realized_loss": -1.0488897709640952,
+          "target_date": "2026-03-13T00:00:00",
+          "var": 2.488667281511937,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.160611479687948,
+          "error": -1.1909080372869596,
+          "lower_quantile": 100.09602684957825,
+          "observed_price": 101.46178816894398,
+          "origin_date": "2026-03-13T00:00:00",
+          "origin_price": 102.61039616867802,
+          "predicted_mean": 102.65269620623094,
+          "predicted_median": 102.64074039805159,
+          "realized_loss": 1.1486079997340397,
+          "target_date": "2026-03-16T00:00:00",
+          "var": 2.514369319099771,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.8762683412961253,
+          "error": -0.8890775282373937,
+          "lower_quantile": 98.97556438696364,
+          "observed_price": 100.6145371769055,
+          "origin_date": "2026-03-16T00:00:00",
+          "origin_price": 101.46178816894398,
+          "predicted_mean": 101.5036147051429,
+          "predicted_median": 101.4917927287918,
+          "realized_loss": 0.8472509920384823,
+          "target_date": "2026-03-17T00:00:00",
+          "var": 2.4862237819803426,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.4363872012126975,
+          "error": 1.4452143345684618,
+          "lower_quantile": 98.14907446767704,
+          "observed_price": 102.10122877751976,
+          "origin_date": "2026-03-17T00:00:00",
+          "origin_price": 100.6145371769055,
+          "predicted_mean": 100.6560144429513,
+          "predicted_median": 100.64429118535307,
+          "realized_loss": -1.4866916006142645,
+          "target_date": "2026-03-18T00:00:00",
+          "var": 2.4654627092284613,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.5090669854862332,
+          "error": 0.5197636474821223,
+          "lower_quantile": 99.59933611687194,
+          "observed_price": 102.66308256374757,
+          "origin_date": "2026-03-18T00:00:00",
+          "origin_price": 102.10122877751976,
+          "predicted_mean": 102.14331891626544,
+          "predicted_median": 102.13142243450804,
+          "realized_loss": -0.5618537862278004,
+          "target_date": "2026-03-19T00:00:00",
+          "var": 2.501892660647826,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.8635225995723774,
+          "error": -0.8865189193556091,
+          "lower_quantile": 100.14742221508118,
+          "observed_price": 101.81888540134733,
+          "origin_date": "2026-03-19T00:00:00",
+          "origin_price": 102.66308256374757,
+          "predicted_mean": 102.70540432070294,
+          "predicted_median": 102.6934423736872,
+          "realized_loss": 0.8441971624002349,
+          "target_date": "2026-03-20T00:00:00",
+          "var": 2.515660348666387,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.4496999959007676,
+          "error": -0.4578795234760662,
+          "lower_quantile": 99.32391129426723,
+          "observed_price": 101.40297962358211,
+          "origin_date": "2026-03-20T00:00:00",
+          "origin_price": 101.81888540134733,
+          "predicted_mean": 101.86085914705818,
+          "predicted_median": 101.84899556297366,
+          "realized_loss": 0.415905777765218,
+          "target_date": "2026-03-23T00:00:00",
+          "var": 2.494974107080097,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.700869818529248,
+          "error": 1.7247326755068713,
+          "lower_quantile": 98.91819688858803,
+          "observed_price": 103.16951459209452,
+          "origin_date": "2026-03-23T00:00:00",
+          "origin_price": 101.40297962358211,
+          "predicted_mean": 101.44478191658764,
+          "predicted_median": 101.43296679240468,
+          "realized_loss": -1.7665349685124028,
+          "target_date": "2026-03-24T00:00:00",
+          "var": 2.4847827349940843,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.4991885906199129,
+          "error": -0.515010445841682,
+          "lower_quantile": 100.64144461241771,
+          "observed_price": 102.69703467439142,
+          "origin_date": "2026-03-24T00:00:00",
+          "origin_price": 103.16951459209452,
+          "predicted_mean": 103.2120451202331,
+          "predicted_median": 103.20002416551041,
+          "realized_loss": 0.4724799177030974,
+          "target_date": "2026-03-25T00:00:00",
+          "var": 2.5280699796768005,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.9102602030446706,
+          "error": -0.9348102363479711,
+          "lower_quantile": 100.18054236182556,
+          "observed_price": 101.80456019139304,
+          "origin_date": "2026-03-25T00:00:00",
+          "origin_price": 102.69703467439142,
+          "predicted_mean": 102.73937042774101,
+          "predicted_median": 102.72740452474287,
+          "realized_loss": 0.8924744829983808,
+          "target_date": "2026-03-26T00:00:00",
+          "var": 2.516492312565859,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.23975457844831422,
+          "error": 0.2440810941280347,
+          "lower_quantile": 99.30993710984,
+          "observed_price": 102.09060912581745,
+          "origin_date": "2026-03-26T00:00:00",
+          "origin_price": 101.80456019139304,
+          "predicted_mean": 101.84652803168942,
+          "predicted_median": 101.83466611672876,
+          "realized_loss": -0.28604893442441437,
+          "target_date": "2026-03-27T00:00:00",
+          "var": 2.49462308155303,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.0441037063999055,
+          "error": 1.0659318337689,
+          "lower_quantile": 99.58897668954666,
+          "observed_price": 103.19862672049429,
+          "origin_date": "2026-03-27T00:00:00",
+          "origin_price": 102.09060912581745,
+          "predicted_mean": 102.13269488672539,
+          "predicted_median": 102.12079964233304,
+          "realized_loss": -1.1080175946768378,
+          "target_date": "2026-03-30T00:00:00",
+          "var": 2.5016324362707962,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.2877740902735673,
+          "error": -1.32896517642466,
+          "lower_quantile": 100.6698433760397,
+          "observed_price": 101.91220407337154,
+          "origin_date": "2026-03-30T00:00:00",
+          "origin_price": 103.19862672049429,
+          "predicted_mean": 103.2411692497962,
+          "predicted_median": 103.2291449030291,
+          "realized_loss": 1.2864226471227482,
+          "target_date": "2026-03-31T00:00:00",
+          "var": 2.5287833444545953,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.9723335552538379,
+          "error": -0.9909265571041601,
+          "lower_quantile": 99.41494328175851,
+          "observed_price": 100.96328973160196,
+          "origin_date": "2026-03-31T00:00:00",
+          "origin_price": 101.91220407337154,
+          "predicted_mean": 101.95421628870612,
+          "predicted_median": 101.94234183145295,
+          "realized_loss": 0.94891434176958,
+          "target_date": "2026-04-01T00:00:00",
+          "var": 2.49726079161303,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 2.1465242796932813,
+          "error": 2.1672015276659096,
+          "lower_quantile": 98.48928117559551,
+          "observed_price": 103.17211229482155,
+          "origin_date": "2026-04-01T00:00:00",
+          "origin_price": 100.96328973160196,
+          "predicted_mean": 101.00491076715564,
+          "predicted_median": 100.99314687411693,
+          "realized_loss": -2.2088225632195844,
+          "target_date": "2026-04-02T00:00:00",
+          "var": 2.474008556006453,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.0089698409009795,
+          "error": 1.040975497275241,
+          "lower_quantile": 100.64397866093152,
+          "observed_price": 104.25561939111051,
+          "origin_date": "2026-04-02T00:00:00",
+          "origin_price": 103.17211229482155,
+          "predicted_mean": 103.21464389383527,
+          "predicted_median": 103.20262263643725,
+          "realized_loss": -1.0835070962889688,
+          "target_date": "2026-04-03T00:00:00",
+          "var": 2.5281336338900218,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 2.7665272753713195,
+          "error": -2.884260146562383,
+          "lower_quantile": 101.7009354552856,
+          "observed_price": 101.41433750776523,
+          "origin_date": "2026-04-03T00:00:00",
+          "origin_price": 104.25561939111051,
+          "predicted_mean": 104.29859765432761,
+          "predicted_median": 104.28645015043325,
+          "realized_loss": 2.841281883345289,
+          "target_date": "2026-04-06T00:00:00",
+          "var": 2.5546839358249116,
+          "var_violation": true
+        },
+        {
+          "absolute_percentage_error": 0.7789327242693093,
+          "error": 0.7899494619489076,
+          "lower_quantile": 98.92927645871539,
+          "observed_price": 102.24609394488584,
+          "origin_date": "2026-04-06T00:00:00",
+          "origin_price": 101.41433750776523,
+          "predicted_mean": 101.45614448293693,
+          "predicted_median": 101.44432803537264,
+          "realized_loss": -0.8317564371206174,
+          "target_date": "2026-04-07T00:00:00",
+          "var": 2.4850610490498326,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.6887419293133104,
+          "error": 0.7042117200835065,
+          "lower_quantile": 99.74065150228772,
+          "observed_price": 102.99245552282974,
+          "origin_date": "2026-04-07T00:00:00",
+          "origin_price": 102.24609394488584,
+          "predicted_mean": 102.28824380274624,
+          "predicted_median": 102.27633044180098,
+          "realized_loss": -0.746361577943901,
+          "target_date": "2026-04-08T00:00:00",
+          "var": 2.505442442598124,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.8348117452709388,
+          "error": 0.8597931154475305,
+          "lower_quantile": 100.46872420578413,
+          "observed_price": 103.89470617570966,
+          "origin_date": "2026-04-08T00:00:00",
+          "origin_price": 102.99245552282974,
+          "predicted_mean": 103.03491306026213,
+          "predicted_median": 103.02291273584932,
+          "realized_loss": -0.9022506528799141,
+          "target_date": "2026-04-09T00:00:00",
+          "var": 2.523731317045616,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.6545218055399094,
+          "error": -1.7189605684787352,
+          "lower_quantile": 101.348866071987,
+          "observed_price": 102.21857508783792,
+          "origin_date": "2026-04-09T00:00:00",
+          "origin_price": 103.89470617570966,
+          "predicted_mean": 103.93753565631665,
+          "predicted_median": 103.92543020478088,
+          "realized_loss": 1.6761310878717381,
+          "target_date": "2026-04-10T00:00:00",
+          "var": 2.5458401037226537,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.1429025112951419,
+          "error": 0.14607291081063067,
+          "lower_quantile": 99.71380696843161,
+          "observed_price": 102.40678651215467,
+          "origin_date": "2026-04-10T00:00:00",
+          "origin_price": 102.21857508783792,
+          "predicted_mean": 102.26071360134404,
+          "predicted_median": 102.24880344680075,
+          "realized_loss": -0.18821142431674787,
+          "target_date": "2026-04-13T00:00:00",
+          "var": 2.5047681194063074,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.4557367265325543,
+          "error": 1.4907732017192217,
+          "lower_quantile": 99.89740645235561,
+          "observed_price": 103.93977581552521,
+          "origin_date": "2026-04-13T00:00:00",
+          "origin_price": 102.40678651215467,
+          "predicted_mean": 102.44900261380599,
+          "predicted_median": 102.43707052951902,
+          "realized_loss": -1.5329893033705417,
+          "target_date": "2026-04-14T00:00:00",
+          "var": 2.5093800597990565,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.8071885471735025,
+          "error": -0.8389899663407334,
+          "lower_quantile": 101.39283132351632,
+          "observed_price": 103.14363390926809,
+          "origin_date": "2026-04-14T00:00:00",
+          "origin_price": 103.93977581552521,
+          "predicted_mean": 103.98262387560882,
+          "predicted_median": 103.97051317271462,
+          "realized_loss": 0.7961419062571196,
+          "target_date": "2026-04-15T00:00:00",
+          "var": 2.5469444920088904,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.8828280475832069,
+          "error": -0.910580929447562,
+          "lower_quantile": 100.61619811089538,
+          "observed_price": 102.27557283892462,
+          "origin_date": "2026-04-15T00:00:00",
+          "origin_price": 103.14363390926809,
+          "predicted_mean": 103.18615376837218,
+          "predicted_median": 103.17413582917708,
+          "realized_loss": 0.8680610703434724,
+          "target_date": "2026-04-16T00:00:00",
+          "var": 2.527435798372707,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.110512207338921,
+          "error": 1.1357827215020677,
+          "lower_quantile": 99.76940804430858,
+          "observed_price": 103.45351757064563,
+          "origin_date": "2026-04-16T00:00:00",
+          "origin_price": 102.27557283892462,
+          "predicted_mean": 102.31773484914356,
+          "predicted_median": 102.30581805341961,
+          "realized_loss": -1.1779447317210128,
+          "target_date": "2026-04-17T00:00:00",
+          "var": 2.5061647946160406,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.12991029796135706,
+          "error": 0.1343967729275306,
+          "lower_quantile": 100.91848837043695,
+          "observed_price": 103.63056194889988,
+          "origin_date": "2026-04-17T00:00:00",
+          "origin_price": 103.45351757064563,
+          "predicted_mean": 103.49616517597235,
+          "predicted_median": 103.48411113020568,
+          "realized_loss": -0.17704437825425146,
+          "target_date": "2026-04-20T00:00:00",
+          "var": 2.535029200208683,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.43463949772471644,
+          "error": -0.45041935394399957,
+          "lower_quantile": 101.09119444604913,
+          "observed_price": 103.22286318493259,
+          "origin_date": "2026-04-20T00:00:00",
+          "origin_price": 103.63056194889988,
+          "predicted_mean": 103.67328253887659,
+          "predicted_median": 103.6612078645118,
+          "realized_loss": 0.4076987639672893,
+          "target_date": "2026-04-21T00:00:00",
+          "var": 2.5393675028507516,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 1.7500190605890238,
+          "error": -1.8064197806220506,
+          "lower_quantile": 100.69348594916812,
+          "observed_price": 101.45899592483552,
+          "origin_date": "2026-04-21T00:00:00",
+          "origin_price": 103.22286318493259,
+          "predicted_mean": 103.26541570545757,
+          "predicted_median": 103.2533885347415,
+          "realized_loss": 1.7638672600970722,
+          "target_date": "2026-04-22T00:00:00",
+          "var": 2.5293772357644713,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 2.676240100437923,
+          "error": 2.7152863344421263,
+          "lower_quantile": 98.97284056411831,
+          "observed_price": 104.2161076444038,
+          "origin_date": "2026-04-22T00:00:00",
+          "origin_price": 101.45899592483552,
+          "predicted_mean": 101.50082130996168,
+          "predicted_median": 101.4889996589532,
+          "realized_loss": -2.757111719568286,
+          "target_date": "2026-04-23T00:00:00",
+          "var": 2.4861553607172056,
+          "var_violation": false
+        },
+        {
+          "absolute_percentage_error": 0.36441929648209437,
+          "error": 0.3797836062987585,
+          "lower_quantile": 101.66239190602646,
+          "observed_price": 104.63885322562498,
+          "origin_date": "2026-04-23T00:00:00",
+          "origin_price": 104.2161076444038,
+          "predicted_mean": 104.25906961932623,
+          "predicted_median": 104.24692671920383,
+          "realized_loss": -0.42274558122117867,
+          "target_date": "2026-04-24T00:00:00",
+          "var": 2.553715738377349,
+          "var_violation": false
+        }
+      ],
+      "unscored_tail_observations": 0,
+      "violation_rate_interval": {
+        "assumptions": "Independent Bernoulli violations with a constant probability, conditional on the fitted model.",
+        "confidence_level": 0.95,
+        "limitations": "Small samples give wide intervals and approximate coverage; zero violations do not establish zero risk. Nonoverlapping horizons do not guarantee independence in market data. This estimates uncertainty in the observed violation rate, not the nominal rate 1-alpha or uncertainty in GBM parameters or model specification.",
+        "lower": 0.004426831502681396,
+        "method": "wilson_score",
+        "upper": 0.12881368963474088
+      },
+      "warnings": []
+    },
+    "historical_snapshot": {
+      "first_date": "2026-01-05T00:00:00",
+      "last_date": "2026-04-24T00:00:00",
+      "price_field": "adjusted_close",
+      "retrieved_at": "2026-04-24T12:00:00+00:00",
+      "sha256": "234d0cba4c377f3cd8e5de8f5c623897fa4250471592175f604f8b188a3fff94",
+      "source": "deterministic_test_fixture"
+    },
+    "method": "fixed_initial_calibration_nonoverlapping_historical_forecasts",
+    "protocol": {
+      "alpha": 0.95,
+      "calibration_observations": 40,
+      "coverage_interpretation": "historical observed coverage only",
+      "horizon_days": 1,
+      "mae_percent": "mean(100 * abs(error) / origin_price)",
+      "origin_policy": "last calibration close, then advance by horizon_days",
+      "point_error": "observed_price - predicted_mean",
+      "var_violation": "realized_loss > var (strict)"
+    }
+  },
+  "parameters": {
+    "log_return_std_ddof": 1,
+    "mu": 0.15069438580475183,
+    "sigma": 0.22445328161788827,
+    "trading_days_per_year": 252
+  },
+  "results": {
+    "risk": {
+      "cvar": 24.01614892186156,
+      "expected_price": 112.61297886196182,
+      "prob_loss": 0.3671875,
+      "var": 18.98077371857688
+    },
+    "risk_intervals": {
+      "cvar": {
+        "confidence": 0.95,
+        "estimate": 24.01614892186156,
+        "level": 0.95,
+        "lower": 20.244853871284715,
+        "method": "asymptotic",
+        "n": 256,
+        "n_tail": 13,
+        "standard_error": 1.9241654848376504,
+        "upper": 27.787443972438407,
+        "var": 18.98077371857688
+      },
+      "interval_kind": "monte_carlo_estimator",
+      "level": 0.95,
+      "prob_loss": {
+        "estimate": 0.3671875,
+        "k": 94,
+        "level": 0.95,
+        "lower": 0.3105076134241139,
+        "method": "wilson",
+        "n": 256,
+        "upper": 0.4277943484390082
+      },
+      "var": {
+        "confidence": 0.95,
+        "coverage": 0.9704313681028,
+        "estimate": 18.98077371857688,
+        "level": 0.95,
+        "lower": 15.113111630625298,
+        "lower_rank": 236,
+        "method": "order_statistics",
+        "n": 256,
+        "saturated": false,
+        "upper": 24.570698459736448,
+        "upper_rank": 251
+      }
+    },
+    "terminal": {
+      "mean": {
+        "absolute_error": 0.2147487834077424,
+        "estimate": 112.61297886196182,
+        "relative_error": 0.001903333408279943,
+        "theoretical": 112.82772764536956
+      },
+      "quantiles": {
+        "0.05": {
+          "absolute_error": 0.15818692314697103,
+          "estimate": 85.6580795070481,
+          "relative_error": 0.0018433209661439175,
+          "theoretical": 85.81626643019507
+        },
+        "0.5": {
+          "absolute_error": 0.04340269345206593,
+          "estimate": 111.37219160351808,
+          "relative_error": 0.0003895567198284579,
+          "theoretical": 111.41559429697014
+        },
+        "0.95": {
+          "absolute_error": 1.1207925214371528,
+          "estimate": 143.53050925296967,
+          "relative_error": 0.007748236674600427,
+          "theoretical": 144.65130177440682
+        }
+      },
+      "variance": {
+        "absolute_error": 5.929981006063201,
+        "estimate": 330.66935445916823,
+        "relative_error": 0.018260739198351437,
+        "theoretical": 324.73937345310503
+      }
+    },
+    "terminal_mean_confidence_interval": {
+      "level": 0.95,
+      "lower": 110.38544106379379,
+      "method": "normal_clt_sample_standard_error",
+      "parameter_scope": "fixed_calibrated_gbm_parameters",
+      "unit": "asset_price_currency",
+      "upper": 114.84051666012982
+    }
+  },
+  "schema_version": 1,
+  "simulation": {
+    "confidence": 0.95,
+    "horizon": 0.5,
+    "n_sims": 256,
+    "seed": 20261128,
+    "steps": 6
+  }
+}
