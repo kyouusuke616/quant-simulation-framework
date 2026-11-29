@@ -103,3 +103,82 @@ def test_metadata():
     assert (meta["jump_intensity"], meta["jump_mean"], meta["jump_std"]) == (1.0, -0.1, 0.1)
     with pytest.raises(ValueError):
         merton_pricing_metadata(0.03, 0.01, 0.2, "historical_proxy", -1.0, 0.0, 0.1)
+
+
+def test_metadata_jump_params_source_and_sigma_role():
+    default = merton_pricing_metadata(0.03, 0.01, 0.2, "user_supplied", 1.0, -0.1, 0.1)
+    assert default["jump_params_source"] == "historical_P_proxy"   # conservative default
+    assert default["sigma_role"] == "diffusive"
+    q_meta = merton_pricing_metadata(0.03, 0.01, 0.2, "user_supplied", 1.0, -0.1, 0.1,
+                                     jump_params_source="user_supplied_Q")
+    assert q_meta["jump_params_source"] == "user_supplied_Q"
+    for bad in ("Q", "historical_proxy", None):
+        with pytest.raises(ValueError):
+            merton_pricing_metadata(0.03, 0.01, 0.2, "user_supplied", 1.0, -0.1, 0.1,
+                                    jump_params_source=bad)
+
+
+# -- regressions for P2-E4.4-1 / P3-E4.4-b (review 2026-11-28) --------------
+# With |lambda k T| >~ 700 the weights Pois(n; lambda' T) underflowed where
+# BSM(r_n) was huge: the put came out as 3.2e-62 or 0.0 and parity broke in
+# 99 combinations; the call exceeded S e^{-qT} by ~1e-10 relative. The
+# expected values below follow from put-call parity and the bounds only.
+
+def _bounds_and_parity(S, K, T, r, q, c, p, rtol=1e-12):
+    ds, dk = S * math.exp(-q * T), np.asarray(K) * math.exp(-r * T)
+    scale = np.maximum(ds, dk)
+    np.testing.assert_array_less(np.abs(c - p - (ds - dk)), rtol * scale + 1e-300)
+    # No-arbitrage bounds hold exactly (rounding excursions are clipped).
+    assert np.all(c <= ds) and np.all(p <= dk)
+    assert np.all(c >= np.maximum(ds - dk, 0.0)) and np.all(p >= np.maximum(dk - ds, 0.0))
+
+
+@pytest.mark.parametrize("args", [
+    (100.0, 100.0, 10.0, 0.03, 0.0, 0.2, 100.0, -3.0, 0.0),   # was 3.2e-62
+    (100.0, 100.0, 1.0, 0.03, 0.0, 0.2, 1.0, 10.0, 0.1),      # was 0.0
+])
+def test_review_reproductions_put_matches_parity(args):
+    S, K, T, r, q = args[:5]
+    c = merton_price(*args, "call")
+    p = merton_price(*args, "put")
+    _bounds_and_parity(S, K, T, r, q, c, p)
+    # Both cases: S_T -> 0 almost surely under Q, so the put is ~ K e^{-rT}.
+    assert p == pytest.approx(K * math.exp(-r * T), rel=1e-9)
+
+
+def test_parity_and_bounds_sweep_extreme_jumps():
+    S = 100.0
+    strikes = np.array([50.0, 70.0, 100.0, 130.0, 200.0])
+    for lam, T, m_j, delta, (r, q) in itertools.product(
+            (0.1, 1.0, 10.0, 100.0), (0.1, 1.0, 10.0), np.linspace(-3.0, 8.0, 12),
+            (0.0, 0.1), ((0.03, 0.0), (-0.01, 0.04))):
+        c = merton_price(S, strikes, T, r, q, 0.2, lam, m_j, delta, "call")
+        p = merton_price(S, strikes, T, r, q, 0.2, lam, m_j, delta, "put")
+        _bounds_and_parity(S, strikes, T, r, q, c, p)
+
+
+def test_underflowing_lambda_prime_keeps_compensation():
+    # m_J = -800: 1 + k = e^{-800} underflows lambda' T to 0. Only N = 0 keeps
+    # S_T > 0 (any jump sends it to ~0), so the call equals
+    # e^{-lambda T} e^{-rT} E[(S_T - K)^+ | N = 0] = BS(S, K, T, r + lambda(1 - e^{-800}), q, sigma).
+    # The pre-fix code returned plain BS(r) here (9.41 instead of 64.30).
+    S, K, T, r, q, sig, lam = 100.0, 100.0, 1.0, 0.03, 0.0, 0.2, 1.0
+    c = merton_price(S, K, T, r, q, sig, lam, -800.0, 0.0, "call")
+    p = merton_price(S, K, T, r, q, sig, lam, -800.0, 0.0, "put")
+    assert c == pytest.approx(bs_price(S, K, T, r + lam, q, sig, "call"), rel=1e-12)
+    _bounds_and_parity(S, K, T, r, q, c, p)
+
+
+def test_poisson_log_weights_accurate_for_large_means():
+    from scipy.special import gammaln
+
+    from pricing.merton import _log_poisson_pmf
+    for mean in (0.3, 5.0, 40.0, 3.0e4, 3.0e5, 3.0e6):
+        sd = math.sqrt(mean)
+        n = np.arange(max(0, int(mean - 14 * sd) - 3), int(mean + 14 * sd) + 30, dtype=float)
+        weights = np.exp(_log_poisson_pmf(n, mean))
+        assert abs(weights.sum() - 1.0) < 1e-14       # naive form: 7e-10 at 3e6
+        if mean < 100:
+            naive = -mean + n * math.log(mean) - gammaln(n + 1.0)
+            np.testing.assert_allclose(_log_poisson_pmf(n, mean), naive, rtol=0, atol=1e-12)
+    assert _log_poisson_pmf(np.array([0.0, 1.0]), 0.0).tolist() == [0.0, -math.inf]

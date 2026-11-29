@@ -746,3 +746,91 @@ def test_diffusion_stream_shared_across_intensities(method):
     implied = (np.log(with_jumps / without) + lam * k * times) / m
     np.testing.assert_allclose(implied, np.rint(implied), atol=1e-9)
     assert np.rint(implied).max() >= 1
+
+
+# -- regressions: scratch-memory budget (P3-E4-1) and truncation (P3-E4-2) ----
+# Review 2026-11-28: Kou kept 7 batch-sized vectors alive (integer Gamma
+# shapes converted to float64 inside ``gamma`` plus a stale shape copy) against
+# ``_SCRATCH_VECTORS = 6``: tracemalloc peak 64.0 MB vs a 56.0 MB budget
+# (n = 1e6, lambda = 50, batch = n). Both models now peak at 5 scratch vectors.
+# Headroom: the budget counts 6, so one batch-sized vector (8*batch bytes,
+# 1.6 MB here) is left for Python/NumPy object overhead, measured at < 20 kB.
+
+_DENSE_KOU = {"p_up": 0.5, "eta_up": 50.0, "eta_down": 50.0}
+_DENSE_MERTON = {"jump_mean": -0.05, "jump_std": 0.1}
+
+
+def _traced_peak(func: Any) -> tuple[int, Any]:
+    import tracemalloc
+    tracemalloc.start()
+    try:
+        result = func()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    return peak, result
+
+
+@pytest.mark.parametrize("cls,extra", [(KouJumpSimulator, _DENSE_KOU),
+                                       (MertonJumpSimulator, _DENSE_MERTON)])
+def test_terminal_traced_peak_within_budget(cls, extra):
+    import simulation.jump_diffusion as jd
+    n = 200_000  # lambda*T = 50: every batch element has jumps (dense case).
+    budget = 8 * n + 8 * jd._SCRATCH_VECTORS * n
+    sim = cls(100.0, 1.0, 1, n, 1, mu=0.08, sigma=0.2, jump_intensity=50.0, **extra)
+    peak, out = _traced_peak(
+        lambda: sim.generate_terminal(batch_size=n, max_working_bytes=budget))
+    assert out.shape == (n,)
+    assert peak <= budget, (peak, budget)
+    # Actual use is 1 output + 5 scratch vectors (plus small overhead).
+    assert peak <= 8 * n * 6 + 64 * 1024, peak
+
+
+@pytest.mark.parametrize("cls,extra", [(KouJumpSimulator, _DENSE_KOU),
+                                       (MertonJumpSimulator, _DENSE_MERTON)])
+def test_paths_traced_peak_within_budget(cls, extra):
+    import simulation.jump_diffusion as jd
+    steps, n = 20, 20_000  # lambda*dt = 50 per step: dense jump chunks.
+    chunk = min(jd._PATH_CHUNK, steps * n)
+    budget = 8 * (steps + 1) * n + 8 * jd._SCRATCH_VECTORS * chunk
+    sim = cls(100.0, 1.0, steps, n, 3, mu=0.08, sigma=0.2, jump_intensity=1000.0, **extra)
+    peak, paths = _traced_peak(sim.generate_paths)
+    assert paths.shape == (steps + 1, n)
+    assert peak <= budget, (peak, budget)
+
+
+def test_kou_draws_unchanged_by_scratch_release():
+    """Same seed -> bit-identical terminals to the pre-fix algorithm (integer shapes)."""
+    n, seed, lam = 50_000, 11, 50.0
+    sim = KouJumpSimulator(100.0, 1.0, 1, n, seed, mu=0.08, sigma=0.2,
+                           jump_intensity=lam, **_DENSE_KOU)
+    got = sim.generate_terminal(batch_size=n)
+
+    diffusion, counts_ss, sizes = np.random.SeedSequence(seed).spawn(3)
+    d_rng, c_rng, s_rng = (np.random.default_rng(x) for x in (diffusion, counts_ss, sizes))
+    drift, scale = sim._drift(1.0)
+    log_s = d_rng.standard_normal(size=n) * scale + drift
+    counts = c_rng.poisson(lam, size=n)
+    index = np.flatnonzero(counts)
+    cnt = counts[index]
+    ups = s_rng.binomial(cnt, 0.5)
+    up_sum = s_rng.gamma(ups, 1.0 / 50.0)          # integer shape, as before the fix
+    down_sum = s_rng.gamma(cnt - ups, 1.0 / 50.0)
+    log_s[index] += up_sum - down_sum
+    expected = np.exp(log_s + math.log(100.0))
+    np.testing.assert_array_equal(got, expected)
+
+
+# lambda*T values where poisson.isf(1e-14, lambda*T) left sf(n_max) >= 1e-14
+# (found on np.geomspace(1e-3, 9e5, 400) with scipy 1.18.1; up to 1.0046e-14).
+@pytest.mark.parametrize("lam_t", [5.891248909742997, 1645.7119486797062,
+                                   18668.706078416966, 52474.5145070385,
+                                   83545.64651465257, 393708.8168512211,
+                                   48_000.0, 89_700.0, 120_000.0, 190_000.0, 310_000.0])
+def test_merton_mixture_truncated_mass_below_claim(lam_t):
+    from validation.jump_theory import TRUNCATION_TAIL, merton_log_mixture
+    mix = merton_log_mixture(100.0, 0.05, 0.2, 1.0, lam_t, -0.1, 0.1)
+    assert mix["truncated_mass"] < TRUNCATION_TAIL
+    assert mix["truncated_mass"] == stats.poisson.sf(mix["n_max"], lam_t)
+    # Minimality: one component fewer would not meet the bound.
+    assert stats.poisson.sf(mix["n_max"] - 1, lam_t) >= TRUNCATION_TAIL
