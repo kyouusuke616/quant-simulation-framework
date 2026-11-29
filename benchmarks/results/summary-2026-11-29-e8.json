@@ -1,0 +1,399 @@
+{
+ "schema": "e8-benchmark-summary-v1",
+ "note": "Two full runs (5 timed repeats each) of benchmarks/run_benchmarks.py on the same machine. run1: working tree before the E8 commit (git a312089+dirty, GARCH terminal already present with the 8-vector check); run2: clean commit a614aa1 (9-vector check). Times in seconds (median and IQR); peak = tracemalloc peak bytes of one extra call. Machine-dependent; not RSS.",
+ "environment": {
+  "python": "3.13.18",
+  "implementation": "CPython",
+  "numpy": "2.5.3",
+  "scipy": "1.18.1",
+  "platform": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39",
+  "machine": "x86_64",
+  "cpu_model": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "cpu_count": 4,
+  "cpu_affinity": 4,
+  "thread_env": {
+   "OMP_NUM_THREADS": null,
+   "OPENBLAS_NUM_THREADS": null,
+   "MKL_NUM_THREADS": null,
+   "NUMEXPR_NUM_THREADS": null,
+   "VECLIB_MAXIMUM_THREADS": null
+  },
+  "numpy_bufsize": 8192,
+  "git_commit": "a614aa1ae8dcdadee9fd06e7e996fddc1b14e563",
+  "rng": "NumPy default_rng/PCG64 (per-simulator SeedSequence streams); QMC: scipy.stats.qmc.Sobol scrambled",
+  "timer": "time.perf_counter",
+  "memory_tool": "tracemalloc (Python/NumPy allocations; not RSS)"
+ },
+ "environment_run1_git_commit": "a31208926012cd7d23990843760a44b9c459f9bd+dirty",
+ "model_parameters": {
+  "s0": 100.0,
+  "horizon_years": 1.0,
+  "gbm": {
+   "mu": 0.05,
+   "sigma": 0.2
+  },
+  "merton": {
+   "mu": 0.05,
+   "sigma": 0.2,
+   "jump_intensity": 1.0,
+   "jump_mean": -0.1,
+   "jump_std": 0.15
+  },
+  "kou": {
+   "mu": 0.05,
+   "sigma": 0.2,
+   "jump_intensity": 1.0,
+   "p_up": 0.4,
+   "eta_up": 10.0,
+   "eta_down": 5.0
+  },
+  "heston": {
+   "mu": 0.05,
+   "v0": 0.04,
+   "kappa": 1.5,
+   "theta": 0.04,
+   "xi": 0.5,
+   "rho": -0.7
+  },
+  "garch_daily": {
+   "mu": 0.0002,
+   "omega": 2e-06,
+   "alpha": 0.08,
+   "beta": 0.9,
+   "nu": 6.0
+  },
+  "multi_asset_correlation": 0.3
+ },
+ "cases": [
+  {
+   "case": "gbm_paths_none",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128
+   },
+   "estimated_bytes": 132644864,
+   "tracemalloc_peak_bytes": 132648323,
+   "run1_median_s": 0.7693,
+   "run1_iqr_s": 0.0103,
+   "run2_median_s": 0.9867,
+   "run2_iqr_s": 0.0664
+  },
+  {
+   "case": "gbm_paths_t",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128,
+    "df": 5.0
+   },
+   "estimated_bytes": 264765440,
+   "tracemalloc_peak_bytes": 264768200,
+   "run1_median_s": 1.2439,
+   "run1_iqr_s": 0.002,
+   "run2_median_s": 1.3349,
+   "run2_iqr_s": 0.1149
+  },
+  {
+   "case": "gbm_paths_antithetic",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128
+   },
+   "estimated_bytes": 132644864,
+   "tracemalloc_peak_bytes": 132648456,
+   "run1_median_s": 0.6817,
+   "run1_iqr_s": 0.0165,
+   "run2_median_s": 0.9197,
+   "run2_iqr_s": 0.05
+  },
+  {
+   "case": "gbm_paths_qmc",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128,
+    "qmc_scrambles": 16
+   },
+   "estimated_bytes": 149419008,
+   "tracemalloc_peak_bytes": 149294976,
+   "run1_median_s": 0.6219,
+   "run1_iqr_s": 0.0538,
+   "run2_median_s": 0.4735,
+   "run2_iqr_s": 0.0252
+  },
+  {
+   "case": "gbm_terminal_none",
+   "config": {
+    "steps": 1,
+    "n_sims": 1048576,
+    "seed": 20261128,
+    "batch_size": 10000
+   },
+   "estimated_bytes": 8388608,
+   "tracemalloc_peak_bytes": 8392288,
+   "run1_median_s": 0.0178,
+   "run1_iqr_s": 0.0002,
+   "run2_median_s": 0.0226,
+   "run2_iqr_s": 0.0009
+  },
+  {
+   "case": "gbm_terminal_antithetic",
+   "config": {
+    "steps": 1,
+    "n_sims": 1048576,
+    "seed": 20261128,
+    "batch_size": 10000
+   },
+   "estimated_bytes": 8388608,
+   "tracemalloc_peak_bytes": 8392416,
+   "run1_median_s": 0.0115,
+   "run1_iqr_s": 0.0005,
+   "run2_median_s": 0.0131,
+   "run2_iqr_s": 0.0012
+  },
+  {
+   "case": "gbm_terminal_qmc",
+   "config": {
+    "steps": 1,
+    "n_sims": 1048576,
+    "seed": 20261128,
+    "batch_size": 10000,
+    "qmc_scrambles": 16
+   },
+   "estimated_bytes": 9437184,
+   "tracemalloc_peak_bytes": 9466544,
+   "run1_median_s": 0.0227,
+   "run1_iqr_s": 0.0006,
+   "run2_median_s": 0.0324,
+   "run2_iqr_s": 0.0014
+  },
+  {
+   "case": "merton_paths",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128
+   },
+   "estimated_bytes": 135790592,
+   "tracemalloc_peak_bytes": 133187200,
+   "run1_median_s": 0.932,
+   "run1_iqr_s": 0.028,
+   "run2_median_s": 1.1891,
+   "run2_iqr_s": 0.0671
+  },
+  {
+   "case": "kou_paths",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128
+   },
+   "estimated_bytes": 135790592,
+   "tracemalloc_peak_bytes": 133239260,
+   "run1_median_s": 0.964,
+   "run1_iqr_s": 0.0573,
+   "run2_median_s": 1.3065,
+   "run2_iqr_s": 0.1048
+  },
+  {
+   "case": "merton_terminal",
+   "config": {
+    "steps": 1,
+    "n_sims": 1048576,
+    "seed": 20261128,
+    "batch_size": 10000
+   },
+   "estimated_bytes": 8868608,
+   "tracemalloc_peak_bytes": 8732264,
+   "run1_median_s": 0.0683,
+   "run1_iqr_s": 0.0013,
+   "run2_median_s": 0.0595,
+   "run2_iqr_s": 0.0148
+  },
+  {
+   "case": "kou_terminal",
+   "config": {
+    "steps": 1,
+    "n_sims": 1048576,
+    "seed": 20261128,
+    "batch_size": 10000
+   },
+   "estimated_bytes": 8868608,
+   "tracemalloc_peak_bytes": 8812692,
+   "run1_median_s": 0.1229,
+   "run1_iqr_s": 0.0014,
+   "run2_median_s": 0.1116,
+   "run2_iqr_s": 0.0012
+  },
+  {
+   "case": "heston_qe_paths",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128,
+    "scheme": "andersen_qe"
+   },
+   "estimated_bytes": 149422080,
+   "tracemalloc_peak_bytes": 145826368,
+   "run1_median_s": 1.639,
+   "run1_iqr_s": 0.033,
+   "run2_median_s": 1.5636,
+   "run2_iqr_s": 0.0154
+  },
+  {
+   "case": "heston_qe_terminal",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128,
+    "batch_size": 16384,
+    "scheme": "andersen_qe"
+   },
+   "estimated_bytes": 4718592,
+   "tracemalloc_peak_bytes": 3957504,
+   "run1_median_s": 1.3633,
+   "run1_iqr_s": 0.0504,
+   "run2_median_s": 1.3628,
+   "run2_iqr_s": 0.051
+  },
+  {
+   "case": "heston_ft_paths",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128,
+    "scheme": "full_truncation"
+   },
+   "estimated_bytes": 149422080,
+   "tracemalloc_peak_bytes": 137370288,
+   "run1_median_s": 0.768,
+   "run1_iqr_s": 0.0374,
+   "run2_median_s": 0.7065,
+   "run2_iqr_s": 0.1023
+  },
+  {
+   "case": "heston_ft_terminal",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128,
+    "batch_size": 16384,
+    "scheme": "full_truncation"
+   },
+   "estimated_bytes": 4718592,
+   "tracemalloc_peak_bytes": 1842056,
+   "run1_median_s": 0.5916,
+   "run1_iqr_s": 0.019,
+   "run2_median_s": 0.6061,
+   "run2_iqr_s": 0.0956
+  },
+  {
+   "case": "heston_qe_terminal_steps1008",
+   "config": {
+    "steps": 1008,
+    "n_sims": 65536,
+    "seed": 20261128,
+    "batch_size": 16384,
+    "scheme": "andersen_qe"
+   },
+   "estimated_bytes": 4718592,
+   "tracemalloc_peak_bytes": 3957536,
+   "run1_median_s": 5.4247,
+   "run1_iqr_s": 0.1821,
+   "run2_median_s": 5.2014,
+   "run2_iqr_s": 0.4982
+  },
+  {
+   "case": "garch_paths",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128
+   },
+   "estimated_bytes": 153419776,
+   "tracemalloc_peak_bytes": 151850674,
+   "run1_median_s": 0.8521,
+   "run1_iqr_s": 0.0561,
+   "run2_median_s": 0.7847,
+   "run2_iqr_s": 0.0585
+  },
+  {
+   "case": "garch_paths_last_row",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128,
+    "batch_size": null
+   },
+   "estimated_bytes": 153419776,
+   "tracemalloc_peak_bytes": 151850610,
+   "run1_median_s": 0.8512,
+   "run1_iqr_s": 0.0397,
+   "run2_median_s": 0.7779,
+   "run2_iqr_s": 0.0275
+  },
+  {
+   "case": "garch_terminal",
+   "config": {
+    "steps": 252,
+    "n_sims": 65536,
+    "seed": 20261128,
+    "batch_size": 16384
+   },
+   "estimated_bytes": 1703936,
+   "tracemalloc_peak_bytes": 1446314,
+   "run1_median_s": 0.6897,
+   "run1_iqr_s": 0.0049,
+   "run2_median_s": 0.6356,
+   "run2_iqr_s": 0.0625
+  },
+  {
+   "case": "garch_terminal_steps1008",
+   "config": {
+    "steps": 1008,
+    "n_sims": 65536,
+    "seed": 20261128,
+    "batch_size": 16384
+   },
+   "estimated_bytes": 1703936,
+   "tracemalloc_peak_bytes": 1447244,
+   "run1_median_s": 2.8375,
+   "run1_iqr_s": 0.0482,
+   "run2_median_s": 2.2915,
+   "run2_iqr_s": 0.164
+  },
+  {
+   "case": "multi_asset_paths",
+   "config": {
+    "steps": 252,
+    "n_sims": 16384,
+    "n_assets": 4,
+    "seed": 20261128
+   },
+   "estimated_bytes": 133824768,
+   "tracemalloc_peak_bytes": 133764560,
+   "run1_median_s": 0.4461,
+   "run1_iqr_s": 0.039,
+   "run2_median_s": 0.4298,
+   "run2_iqr_s": 0.0404
+  },
+  {
+   "case": "multi_asset_terminal",
+   "config": {
+    "steps": 1,
+    "n_sims": 262144,
+    "n_assets": 4,
+    "seed": 20261128,
+    "batch_size": 10000
+   },
+   "estimated_bytes": 8839936,
+   "tracemalloc_peak_bytes": 8779848,
+   "run1_median_s": 0.0283,
+   "run1_iqr_s": 0.0025,
+   "run2_median_s": 0.0227,
+   "run2_iqr_s": 0.001
+  }
+ ]
+}

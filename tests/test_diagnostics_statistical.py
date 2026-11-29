@@ -247,10 +247,12 @@ def test_ljung_box_matches_from_scratch_formula_on_r_and_r2():
     """Seed 31, GARCH sample (non-trivial rho_k on r^2). rel 1e-9 covers sum order.
 
     p-values compared to chi2(h).sf of the manual Q (df = h, no fitted params).
+    The squared-series LB uses eps^2 = (r - mean r)^2 (McLeod-Li on residuals),
+    the same eps^2 as ARCH-LM.
     """
     x = _garch_sample(np.random.default_rng(31), n=400)
     res = gbm_diagnostics(x, lags=(1, 7, 15))
-    for key, series in (("ljung_box_returns", x), ("ljung_box_squared", x * x)):
+    for key, series in (("ljung_box_returns", x), ("ljung_box_squared", (x - x.mean()) ** 2)):
         for row in res["autocorrelation"][key]:
             q = _ljung_box_manual(series.tolist(), row["lag"])
             assert row["df"] == row["lag"]
@@ -286,6 +288,59 @@ def test_arch_lm_matches_normal_equation_ols():
             assert row["pvalue"] == pytest.approx(stats.chi2.sf((n - q) * r2, q), rel=1e-6, abs=1e-300)
 
 
+def _arch_lm_loop(x, q):
+    """ARCH-LM by explicit loops (1-based t = q+1..n, column j = eps^2_{t-j}).
+
+    Builds X'X and X'y entry by entry, solves with Gaussian elimination by
+    ``np.linalg.solve`` on the accumulated (q+1)x(q+1) system, and returns
+    (LM = (n - q) R^2, R^2, n - q). eps^2 is normalised to mean 1 for
+    conditioning (R^2 is scale invariant).
+    """
+    n = len(x)
+    xbar = sum(x) / n
+    e2 = [(v - xbar) ** 2 for v in x]
+    s = sum(e2) / n
+    e2 = [v / s for v in e2]
+    k = q + 1
+    xtx = [[0.0] * k for _ in range(k)]
+    xty = [0.0] * k
+    rows, ys = [], []
+    for t in range(q + 1, n + 1):           # 1-based time index
+        row = [1.0] + [e2[(t - j) - 1] for j in range(1, q + 1)]
+        yt = e2[t - 1]
+        rows.append(row)
+        ys.append(yt)
+        for a in range(k):
+            xty[a] += row[a] * yt
+            for b in range(k):
+                xtx[a][b] += row[a] * row[b]
+    beta = np.linalg.solve(np.array(xtx), np.array(xty))
+    ybar = sum(ys) / len(ys)
+    sse = sum((yt - sum(bi * ri for bi, ri in zip(beta, row))) ** 2 for row, yt in zip(rows, ys))
+    sst = sum((yt - ybar) ** 2 for yt in ys)
+    r2 = 1 - sse / sst
+    return (n - q) * r2, r2, n - q
+
+
+def test_arch_lm_matches_explicit_loop_regression():
+    """Seeds 34/35, GARCH n = 300 and normal n = 200; q in {1, 2, 5}.
+
+    Kills a one-lag misalignment of the design (column j must be eps^2_{t-j},
+    t = q+1..n) and LM = n R^2 instead of (n - q) R^2 (relative gap q/n >=
+    0.5%, far above the rel 1e-7 tolerance, which covers summation order and
+    the normal-equation conditioning).
+    """
+    for seed, gen, n in ((34, _garch_sample, 300), (35, _normal_sample, 200)):
+        x = gen(np.random.default_rng(seed), n=n)
+        for q in (1, 2, 5):
+            lm, r2, t_eff = _arch_lm_loop(x.tolist(), q)
+            row = gbm_diagnostics(x, arch_lags=q)["heteroskedasticity"]["arch_lm"]
+            assert row["n_regression"] == t_eff == n - q
+            assert row["r_squared"] == pytest.approx(r2, rel=1e-7, abs=1e-12)
+            assert row["statistic"] == pytest.approx(lm, rel=1e-7, abs=1e-10)
+            assert row["pvalue"] == pytest.approx(stats.chi2.sf(lm, q), rel=1e-6, abs=1e-300)
+
+
 def _nortest_ad_pvalue(aa):
     """``nortest::ad.test`` (CRAN) p-value branches, typed independently."""
     if aa < 0.2:
@@ -301,13 +356,15 @@ def _nortest_ad_pvalue(aa):
 
 @pytest.mark.parametrize("a_star", [0.05, 0.15, 0.2, 0.27, 0.34, 0.45, 0.6, 0.75, 1.0, 2.5, 9.9])
 def test_ad_pvalue_matches_nortest_formula(a_star):
-    """Every branch and boundary (0.2, 0.34, 0.6) of the 4-branch form; values
-    below 0.2 give 1 - exp(<0) in (0, 1] so no clipping occurs. rel 1e-12:
-    identical closed forms. A* >= 10 is not compared (nortest returns the
-    constant 3.7e-24; the module keeps the formula up to 153 by design).
+    """Every branch and boundary (0.2, 0.34, 0.6) of the 4-branch form, A* < 10
+    only. Values below 0.2 give 1 - exp(<0) in (0, 1], so no clipping occurs.
+    rel 1e-12: identical closed forms. A swapped coefficient (e.g. 5.709 ->
+    5.809) changes p by a factor exp(-0.1 A*) (>= 7% at A* = 0.75).
+    The private helper is called through its first return value only, so the
+    test does not depend on the shape of its extra outputs (note/bound).
     """
-    p, note = _anderson_darling_pvalue(a_star)
-    assert note is None
+    out = _anderson_darling_pvalue(a_star)
+    p = out[0] if isinstance(out, tuple) else out
     assert p == pytest.approx(min(1.0, max(0.0, _nortest_ad_pvalue(a_star))), rel=1e-12)
 
 
@@ -324,6 +381,7 @@ def test_ad_pvalue_on_data_matches_nortest_and_manual_a_star():
         i = np.arange(1, n + 1)
         a2 = -n - np.mean((2 * i - 1) * (stats.norm.logcdf(z) + stats.norm.logsf(z[::-1])))
         aa = a2 * (1 + 0.75 / n + 2.25 / n ** 2)
+        assert aa < 10  # stay inside the closed-form range shared with nortest
         assert ad["modified_statistic"] == pytest.approx(aa, rel=1e-9)
         assert ad["pvalue"] == pytest.approx(_nortest_ad_pvalue(aa), rel=1e-8)
 
@@ -370,6 +428,8 @@ def test_jarque_bera_matches_manual_moment_formula():
         assert row["df"] == 2
         assert row["statistic"] == pytest.approx(jb, rel=1e-9)
         assert row["pvalue"] == pytest.approx(math.exp(-jb / 2), rel=1e-7, abs=1e-300)  # chi2(2) sf
+        assert row["pvalue"] == pytest.approx(stats.chi2.sf(jb, 2), rel=1e-7, abs=1e-300)
+        assert row["reject"] == (stats.chi2.sf(jb, 2) < ALPHA)
         assert res["moments"]["skewness"]["statistic"] == pytest.approx(g1, rel=1e-9, abs=1e-14)
         assert res["moments"]["excess_kurtosis"]["statistic"] == pytest.approx(g2, rel=1e-9, abs=1e-14)
 
@@ -399,6 +459,48 @@ def test_moment_standard_errors_match_empirical_dispersion():
         assert abs(g.mean() - row["expected_under_null"]) <= 4 * row["se"] / math.sqrt(replicas)
         assert row["z"] == pytest.approx((row["statistic"] - row["expected_under_null"]) / row["se"])
     assert mom["excess_kurtosis"]["expected_under_null"] == pytest.approx(-6 / (N_OBS + 1))
+
+
+def test_moment_se_exact_joanes_gill_small_n():
+    """n = 20 (seed 2025): exact Var g1 = 6(n-2)/((n+1)(n+3)) gives SE 0.4729
+    vs asymptotic sqrt(6/n) = 0.5477 (+16%); exact SE g2 = 0.7942 vs
+    sqrt(24/n) = 1.0954; E g2 = -6/21 = -0.2857. Formulas typed here; rel
+    1e-12. The z of both statistics is rebuilt from g and these values, so
+    E g2 = 0 in place of -6/(n+1) shifts z_kurt by 0.36 and fails.
+
+    Empirical check, R = 40000 normal samples of n = 20: SD(g1) must match
+    the exact SE within 4*sqrt((kappa+2)/(4R)) (~0.02 relative with kappa ~
+    1 for g1 at n = 20), which excludes the asymptotic SE (16% off). The
+    empirical mean of g2 must match -6/21 within 4 SD/sqrt(R) (~0.016).
+    """
+    n = 20
+    se1 = math.sqrt(6 * (n - 2) / ((n + 1) * (n + 3)))
+    se2 = math.sqrt(24 * n * (n - 2) * (n - 3) / ((n + 1) ** 2 * (n + 3) * (n + 5)))
+    e2 = -6 / (n + 1)
+    rng = np.random.default_rng(2025)
+    x = rng.normal(0.0003, 0.012, n)
+    d = x - x.mean()
+    m2, m3, m4 = (np.mean(d ** k) for k in (2, 3, 4))
+    g1, g2 = m3 / m2 ** 1.5, m4 / m2 ** 2 - 3
+    mom = gbm_diagnostics(x, lags=(2,), arch_lags=1)["moments"]
+    sk, ku = mom["skewness"], mom["excess_kurtosis"]
+    assert sk["se"] == pytest.approx(se1, rel=1e-12)
+    assert ku["se"] == pytest.approx(se2, rel=1e-12)
+    assert ku["expected_under_null"] == pytest.approx(e2, rel=1e-12)
+    assert sk["se_asymptotic"] == pytest.approx(math.sqrt(6 / n), rel=1e-12)
+    assert ku["se_asymptotic"] == pytest.approx(math.sqrt(24 / n), rel=1e-12)
+    assert sk["z"] == pytest.approx(g1 / se1, rel=1e-9, abs=1e-12)
+    assert ku["z"] == pytest.approx((g2 - e2) / se2, rel=1e-9, abs=1e-12)
+    assert sk["pvalue"] == pytest.approx(2 * stats.norm.sf(abs(g1 / se1)), rel=1e-9)
+    assert ku["pvalue"] == pytest.approx(2 * stats.norm.sf(abs((g2 - e2) / se2)), rel=1e-9)
+
+    replicas = 40000
+    sample = rng.standard_normal((replicas, n))
+    g1s = stats.skew(sample, axis=1, bias=True)
+    g2s = stats.kurtosis(sample, axis=1, fisher=True, bias=True)
+    tol = 4 * math.sqrt((float(stats.kurtosis(g1s)) + 2) / (4 * replicas))
+    assert abs(g1s.std(ddof=1) / se1 - 1) <= tol, (g1s.std(ddof=1), se1, tol)
+    assert abs(g2s.mean() - e2) <= 4 * g2s.std(ddof=1) / math.sqrt(replicas)
 
 
 # --------------------------------------------------------------------------
@@ -434,29 +536,23 @@ def test_constant_r2_gives_undefined_ljung_box_squared_and_arch():
     json.dumps(res, allow_nan=False)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "confirmed defect at 8210c9a: eps^2 that is constant in exact arithmetic "
-    "differs by ~1e-16 after rescaling/demeaning, the exact np.ptp(y) == 0 "
-    "check misses it and OLS on rounding noise gives a spurious ARCH-LM"))
 def test_constant_eps2_only_makes_arch_undefined():
-    """x = c + d(-1)^t (c = 0.001, d = 0.002, n = 250, q = 1): r^2 takes two
-    values (LB on r^2 defined and, correctly, rejecting), but eps = x - mean =
-    +-d so eps^2 is constant and ARCH-LM must be undefined (None + note) as
-    documented. At 8210c9a it returns LM ~ 124, p ~ 8e-29, R^2 ~ 0.498.
-    strict=True: this xfail turns into a failure once the defect is fixed,
-    so the marker must then be removed.
+    """x = c + d(-1)^t (c = 0.001, d = 0.002, n = 250, q = 1): eps = x - mean
+    = +-d, so eps^2 is constant up to rounding and both ARCH-LM and the LB on
+    eps^2 must be undefined (None + note). Regression for the defect found at
+    8210c9a (exact ptp == 0 check: LM ~ 124, p ~ 8e-29, R^2 ~ 0.498).
     """
     x = 0.001 + 0.002 * np.tile([1.0, -1.0], 125)
     res = gbm_diagnostics(x, arch_lags=1, holm=True)
-    assert all(r["pvalue"] is not None for r in res["autocorrelation"]["ljung_box_squared"])
+    assert all(r["pvalue"] is None and r["note"]
+               for r in res["autocorrelation"]["ljung_box_squared"])
     arch = res["heteroskedasticity"]["arch_lm"]
     assert arch["pvalue"] is None and arch["note"]
-    assert res["multiple_testing"]["m"] == 10 and "arch_lm" not in res["multiple_testing"]["holm"]
+    assert res["multiple_testing"]["m"] == 7 and "arch_lm" not in res["multiple_testing"]["holm"]
 
 
 def test_heavy_tailed_t3_output_is_strict_json():
-    """Seeds 60..79, t(3) (infinite 4th moment) at scales 1e-200..1e200, plus a
-    Cauchy sample that drives A* above 153 (p = 0.0 with a ``note``)."""
+    """Seeds 60..79, t(3) (infinite 4th moment) at scales 1e-200..1e200."""
     for seed in range(60, 80):
         rng = np.random.default_rng(seed)
         x = rng.standard_t(3, N_OBS) * 10.0 ** rng.integers(-200, 201)
@@ -465,7 +561,29 @@ def test_heavy_tailed_t3_output_is_strict_json():
         assert json.loads(text)["n"] == N_OBS
         for row in res["tests"]:
             assert 0.0 <= row["pvalue"] <= 1.0
-    res = gbm_diagnostics(np.random.default_rng(3).standard_cauchy(N_OBS))
-    ad = res["normality"]["anderson_darling"]
-    assert ad["modified_statistic"] >= 153 and ad["pvalue"] == 0.0 and "note" in ad
+
+
+def test_ad_above_closed_form_range_reports_nortest_upper_bound():
+    """Contract agreed for the fix (nortest convention): for A* >= 10 the
+    p-value is the constant 3.7e-24, flagged ``pvalue_bound == "upper"`` with
+    a ``note``. Inputs (n = 750): a Cauchy sample with A* ~ 274 (seed 3) and
+    the first three t(3) samples from seed 80 with 10 <= A* < 20, so the
+    boundary region just above 10 is covered, not only extreme A*.
+    """
+    cases = [np.random.default_rng(3).standard_cauchy(N_OBS)]
+    rng = np.random.default_rng(80)
+    while len(cases) < 4:  # t(3) samples with A* just above 10
+        x = rng.standard_t(3, N_OBS)
+        a = gbm_diagnostics(x)["normality"]["anderson_darling"]["modified_statistic"]
+        if 10 <= a < 20:
+            cases.append(x)
+    for x in cases:
+        res = gbm_diagnostics(x, holm=True)
+        ad = res["normality"]["anderson_darling"]
+        assert ad["modified_statistic"] >= 10
+        assert ad["pvalue"] == 3.7e-24
+        assert ad["pvalue_bound"] == "upper"
+        assert isinstance(ad.get("note"), str) and ad["note"]
+        assert ad["reject"] is True
+        json.dumps(res, allow_nan=False)
     json.dumps(res, allow_nan=False)
