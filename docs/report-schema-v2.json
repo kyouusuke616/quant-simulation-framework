@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "docs/report-schema-v2.json",
   "title": "Simulation report, schema v2",
-  "description": "JSON report written by simulation.report.run_simulation(..., schema_version=2). Units: prices in the asset currency, time in years, mu in year^-1, sigma in year^-1/2. null means undefined/not estimable or an infinite diagnostic ratio (see conventions.undefined_values); NaN/Infinity never appear (allow_nan=False). Schema v1 reports remain readable by read_report. Only the keywords type, enum, const, required, properties, additionalProperties, propertyNames, items, minItems, minimum, exclusiveMinimum, maximum, anyOf and $ref (local #/$defs) are used, so tests validate it without new dependencies.",
+  "description": "JSON report written by simulation.report.run_simulation(..., schema_version=2). Units: prices in the asset currency, time in years, mu in year^-1, sigma in year^-1/2. null means undefined/not estimable or an infinite diagnostic ratio (see conventions.undefined_values); NaN/Infinity never appear (allow_nan=False). Schema v1 reports remain readable by read_report. Only the keywords type, enum, const, required, properties, additionalProperties, propertyNames, items, minItems, minimum, exclusiveMinimum, maximum, exclusiveMaximum, anyOf and $ref (local #/$defs) are used, so tests validate it without new dependencies.",
   "type": "object",
   "required": ["schema_version", "model", "measure", "historical_data", "last_price",
                "parameters", "model_parameters", "simulation", "sampling", "conventions",
@@ -40,7 +40,7 @@
         "steps": {"type": "integer", "minimum": 1},
         "n_sims": {"type": "integer", "minimum": 1},
         "seed": {"type": "integer", "minimum": 0},
-        "confidence": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+        "confidence": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1}
       }
     },
     "sampling": {
@@ -48,7 +48,7 @@
       "required": ["variance_reduction", "rng", "qmc_scrambles", "discretization",
                    "exact_on_grid", "iid"],
       "properties": {
-        "variance_reduction": {"enum": ["none", "antithetic", "control", "qmc"]},
+        "variance_reduction": {"enum": ["none", "antithetic", "qmc"]},
         "rng": {"type": "string"},
         "qmc_scrambles": {"type": ["integer", "null"], "minimum": 1},
         "qmc_points_per_scramble": {"type": ["integer", "null"], "minimum": 1},
@@ -93,7 +93,7 @@
       "type": "object",
       "required": ["variance_reduction", "estimator", "estimand", "unit", "theoretical", "checkpoints"],
       "properties": {
-        "variance_reduction": {"enum": ["none", "antithetic", "control", "qmc"]},
+        "variance_reduction": {"enum": ["none", "antithetic", "qmc"]},
         "theoretical": {"type": ["number", "null"]},
         "checkpoints": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/checkpoint"}}
       }
@@ -167,7 +167,7 @@
       "required": ["interval_kind", "level", "prob_loss", "var", "cvar", "units", "parameter_scope"],
       "properties": {
         "interval_kind": {"const": "monte_carlo_estimator"},
-        "level": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "level": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
         "prob_loss": {"$ref": "#/$defs/interval"},
         "var": {"$ref": "#/$defs/interval"},
         "cvar": {"$ref": "#/$defs/interval"},

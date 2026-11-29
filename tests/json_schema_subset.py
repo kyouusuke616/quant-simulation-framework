@@ -1,8 +1,8 @@
 """Minimal JSON Schema validator for the keywords used by docs/report-schema-v2.json.
 
 Supported: type, enum, const, required, properties, additionalProperties,
-propertyNames, items, minItems, minimum, exclusiveMinimum, maximum, anyOf
-and local ``$ref`` (``#/$defs/...``). Any other keyword raises, so the
+propertyNames, items, minItems, minimum, exclusiveMinimum, maximum,
+exclusiveMaximum, anyOf and local ``$ref`` (``#/$defs/...``). Any other keyword raises, so the
 published schema cannot silently use something this checker ignores.
 """
 
@@ -12,7 +12,8 @@ from typing import Any
 
 _SUPPORTED = {"$schema", "$id", "title", "description", "$defs", "type", "enum", "const",
               "required", "properties", "additionalProperties", "propertyNames", "items",
-              "minItems", "minimum", "exclusiveMinimum", "maximum", "anyOf", "$ref"}
+              "minItems", "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum",
+              "anyOf", "$ref"}
 
 _TYPES = {
     "object": lambda v: isinstance(v, dict),
@@ -58,6 +59,8 @@ def validate(instance: Any, schema: dict, root: dict | None = None, path: str = 
             errors.append(f"{path}: {instance} <= exclusiveMinimum {schema['exclusiveMinimum']}")
         if "maximum" in schema and instance > schema["maximum"]:
             errors.append(f"{path}: {instance} > maximum {schema['maximum']}")
+        if "exclusiveMaximum" in schema and instance >= schema["exclusiveMaximum"]:
+            errors.append(f"{path}: {instance} >= exclusiveMaximum {schema['exclusiveMaximum']}")
     if isinstance(instance, dict):
         for key in schema.get("required", []):
             if key not in instance:

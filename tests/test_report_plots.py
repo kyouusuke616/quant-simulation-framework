@@ -377,3 +377,12 @@ def test_loss_histogram_with_single_path_v2_block(saved_v1):
     # The CVaR CI is undefined for one path: no CVaR span, but the estimate line stays.
     assert not any("of CVaR estimator" in t for t in texts)
     assert any(t.startswith("CVaR 95% estimate:") for t in texts)
+
+
+def test_correlation_heatmap_title(tmp_path):
+    corr = np.array([[1.0, 0.2], [0.2, 1.0]])
+    default = plot_correlation_heatmap(corr, ["A", "B"])
+    assert default.axes[0].get_title() == "Sample correlation of daily log returns"
+    shrunk = plot_correlation_heatmap(corr, ["A", "B"],
+                                      title="Ledoit-Wolf correlation of daily log returns")
+    assert shrunk.axes[0].get_title() == "Ledoit-Wolf correlation of daily log returns"
