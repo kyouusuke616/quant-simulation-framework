@@ -77,6 +77,10 @@ def test_numeric_bounds():
     assert validate(1e-300, {"exclusiveMinimum": 0}) == []
     assert validate(1, {"maximum": 1}) == []
     assert validate(1.0000001, {"maximum": 1}) != []
+    assert validate(1, {"exclusiveMaximum": 1}) != []
+    assert validate(1.0, {"exclusiveMaximum": 1}) != []
+    assert validate(0.999999, {"exclusiveMaximum": 1}) == []
+    assert validate(None, {"type": ["number", "null"], "exclusiveMaximum": 0}) == []
     # Bounds apply only to numbers (a None SE passes "minimum").
     assert validate(None, {"type": ["number", "null"], "minimum": 0}) == []
     assert validate(True, {"minimum": 5}) == []  # bool is not a number
@@ -116,7 +120,7 @@ def test_non_local_ref_raises():
 
 @pytest.mark.parametrize("keyword, value", [
     ("pattern", "^a"), ("oneOf", [{"type": "null"}]), ("allOf", [{}]),
-    ("maxItems", 1), ("format", "date"), ("not", {}), ("exclusiveMaximum", 1),
+    ("maxItems", 1), ("format", "date"), ("not", {}), ("maxLength", 1),
     ("if", {}), ("patternProperties", {}), ("uniqueItems", True),
 ])
 def test_unsupported_keyword_raises_even_when_nested(keyword, value):

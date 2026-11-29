@@ -11,7 +11,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from simulation.report import (SamplingConfig, SimulationConfig, historical_snapshot,
+from simulation.report import (REPORT_V2_TOP_LEVEL_KEYS, SamplingConfig, SimulationConfig,
+                               historical_snapshot,
                                json_safe_ratio, read_replay, read_replay_settings,
                                read_report, run_simulation, write_report)
 from tests.json_schema_subset import validate
@@ -403,3 +404,108 @@ def test_terminal_mean_estimator_matches_lognormal_law(saved_v1, mode):
         assert se < plain_se / 5
     assert report["results"]["terminal"]["mean"]["theoretical"] == pytest.approx(expected, rel=1e-9)
     assert report["convergence_estimator"]["theoretical"] == pytest.approx(expected, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# Regressions (corretor, E9 review findings 1-5). Offline, fixed seeds.
+
+@pytest.mark.parametrize("mode", ["antithetic", "qmc"])
+def test_read_replay_refuses_v2_variance_reduction(saved_v1, tmp_path, mode):
+    """(snapshot, config) alone would silently re-run plain i.i.d. sampling."""
+    report, _ = _v2(saved_v1, mode)
+    path = tmp_path / f"{mode}.json"
+    write_report(report, path)
+    with pytest.raises(ValueError, match="read_replay_settings"):
+        read_replay(path)
+    assert read_replay_settings(path)["sampling"] == SamplingConfig(mode, 16)
+
+
+def test_read_replay_keeps_v1_and_v2_plain(saved_v1, tmp_path):
+    report, _ = _v2(saved_v1, "none")
+    path = tmp_path / "none.json"
+    write_report(report, path)
+    snapshot, config = read_replay(path)
+    assert snapshot == report["historical_data"]
+    assert config == SimulationConfig(**report["simulation"])
+    assert read_replay(FIXTURE_V1)[1] == SimulationConfig(**saved_v1["simulation"])
+
+
+@pytest.mark.parametrize("schema_version", [1, 2])
+def test_missing_schema_version_is_value_error(saved_v1, tmp_path, schema_version):
+    report = deepcopy(saved_v1) if schema_version == 1 else _v2(saved_v1, "none")[0]
+    del report["schema_version"]
+    path = tmp_path / "no-version.json"
+    write_report(report, path)
+    with pytest.raises(ValueError, match="schema_version"):
+        read_report(path)
+
+
+@pytest.mark.parametrize("section", ["sampling", "historical_data", "simulation"])
+def test_v2_missing_section_is_value_error(saved_v1, tmp_path, section):
+    report, _ = _v2(saved_v1, "antithetic")
+    del report[section]
+    path = tmp_path / "missing.json"
+    write_report(report, path)
+    with pytest.raises(ValueError, match=section):
+        read_report(path)
+
+
+def test_v2_sampling_without_mode_is_value_error(saved_v1, tmp_path):
+    report, _ = _v2(saved_v1, "qmc")
+    del report["sampling"]["variance_reduction"]
+    path = tmp_path / "no-mode.json"
+    write_report(report, path)
+    with pytest.raises(ValueError, match="variance_reduction"):
+        read_report(path)
+
+
+@pytest.mark.parametrize("schema_version", [1, 2])
+@pytest.mark.parametrize("version", [True, False, 1.0, 2.0])
+def test_schema_version_must_be_an_int(saved_v1, tmp_path, schema_version, version):
+    report = deepcopy(saved_v1) if schema_version == 1 else _v2(saved_v1, "none")[0]
+    report["schema_version"] = version
+    path = tmp_path / "typed-version.json"
+    write_report(report, path)
+    with pytest.raises(ValueError, match="schema_version"):
+        read_report(path)
+
+
+def test_v2_extra_top_level_key_rejected(saved_v1, tmp_path):
+    report, _ = _v2(saved_v1, "none")
+    report["unexpected"] = 1
+    assert validate(report, SCHEMA) != []
+    path = tmp_path / "extra.json"
+    write_report(report, path)
+    with pytest.raises(ValueError, match="unexpected"):
+        read_report(path)
+
+
+def test_top_level_key_constant_matches_schema():
+    assert REPORT_V2_TOP_LEVEL_KEYS == frozenset(SCHEMA["properties"])
+    assert SCHEMA["additionalProperties"] is False
+
+
+def test_schema_variance_reduction_enum_matches_code(saved_v1):
+    """'control' is an estimator, not a sampling mode: neither code nor schema accept it."""
+    expected = ["none", "antithetic", "qmc"]
+    assert SCHEMA["properties"]["sampling"]["properties"]["variance_reduction"]["enum"] == expected
+    assert SCHEMA["properties"]["convergence_estimator"]["properties"][
+        "variance_reduction"]["enum"] == expected
+    report, _ = _v2(saved_v1, "none")
+    report["sampling"]["variance_reduction"] = "control"
+    assert validate(report, SCHEMA) != []
+    report, _ = _v2(saved_v1, "none")
+    report["convergence_estimator"]["variance_reduction"] = "control"
+    assert validate(report, SCHEMA) != []
+
+
+def test_schema_confidence_levels_exclude_one(saved_v1):
+    """SimulationConfig and the interval helpers require 0 < level < 1."""
+    with pytest.raises(ValueError):
+        SimulationConfig(confidence=1.0)
+    report, _ = _v2(saved_v1, "none")
+    report["simulation"]["confidence"] = 1.0
+    assert validate(report, SCHEMA) != []
+    report, _ = _v2(saved_v1, "none")
+    report["results"]["risk_intervals"]["level"] = 1.0
+    assert validate(report, SCHEMA) != []

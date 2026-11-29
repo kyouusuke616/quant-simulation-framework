@@ -402,6 +402,7 @@ def plot_correlation_heatmap(
     labels: Sequence[str],
     *,
     save_path: str | Path | None = None,
+    title: str = "Sample correlation of daily log returns",
 ) -> Figure:
     """Annotated heatmap of a correlation matrix of daily log returns.
 
@@ -411,6 +412,8 @@ def plot_correlation_heatmap(
             ["correlation"]``).
         labels: One non-empty label per row (e.g. the ``tickers``).
         save_path: Optional PNG destination; parent directories are created.
+        title: Axes title; name the estimator when the matrix is not the
+            sample correlation (e.g. a Ledoit-Wolf shrinkage estimate).
 
     Returns:
         The open figure.
@@ -461,7 +464,7 @@ def plot_correlation_heatmap(
     colorbar.ax.tick_params(colors=_MUTED, labelsize=9, length=0)
     colorbar.outline.set_visible(False)
     colorbar.set_label("Correlation of daily log returns", color=_MUTED)
-    ax.set_title("Sample correlation of daily log returns")
+    ax.set_title(title)
     _save_figure(figure, save_path)
     return figure
 

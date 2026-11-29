@@ -68,6 +68,13 @@ SUPPORTED_SCHEMA_VERSIONS = (1, 2)
 REPORT_MODELS_V2 = ("single_asset_gbm", "gbm_t_shocks", "merton_jump", "kou_jump",
                     "heston", "garch_t", "multi_asset_gbm", "black_scholes_mc")
 REPLAYABLE_MODELS_V2 = ("single_asset_gbm",)
+#: Top-level keys allowed by schema v2; must equal the ``properties`` of
+#: ``docs/report-schema-v2.json`` (``additionalProperties: false``).
+REPORT_V2_TOP_LEVEL_KEYS = frozenset({
+    "schema_version", "model", "measure", "historical_data", "last_price", "parameters",
+    "model_parameters", "simulation", "sampling", "conventions", "results", "convergence",
+    "convergence_estimator", "out_of_sample", "calibration_sensitivity", "company_analysis",
+    "environment"})
 _PLAIN_RNG = "NumPy default_rng/PCG64"
 _PARAMETER_SCOPE = "fixed_calibrated_gbm_parameters"
 _PRICE_UNIT = "asset_price_currency"
@@ -429,7 +436,13 @@ def read_report(path):
     section must match exactly.
     """
     report = json.loads(Path(path).read_text(encoding="utf-8"))
-    if report.get("schema_version") == 2:
+    if not isinstance(report, dict) or "schema_version" not in report:
+        raise ValueError("Malformed report: missing top-level schema_version.")
+    schema_version = report["schema_version"]
+    if type(schema_version) is not int or schema_version not in SUPPORTED_SCHEMA_VERSIONS:
+        raise ValueError(f"Unsupported schema_version {schema_version!r}: expected an integer "
+                         f"in {SUPPORTED_SCHEMA_VERSIONS}.")
+    if schema_version == 2:
         return _read_report_v2(report)
     if report["schema_version"] != 1 or report["model"] != "single_asset_gbm":
         raise ValueError("Unsupported report schema/model.")
@@ -510,6 +523,14 @@ _V2_COMPARED = ("model", "measure", "last_price", "parameters", "model_parameter
 
 
 def _read_report_v2(report):
+    extra = sorted(set(report) - REPORT_V2_TOP_LEVEL_KEYS)
+    if extra:
+        raise ValueError(f"Malformed schema v2 report: unexpected top-level keys {extra}.")
+    for section in ("historical_data", "simulation", "sampling"):
+        if not isinstance(report.get(section), dict):
+            raise ValueError(f"Malformed schema v2 report: missing or non-object {section!r}.")
+    if "variance_reduction" not in report["sampling"]:
+        raise ValueError("Malformed schema v2 report: sampling lacks 'variance_reduction'.")
     if report.get("model") not in REPORT_MODELS_V2:
         raise ValueError("Unsupported report schema/model.")
     if report["model"] not in REPLAYABLE_MODELS_V2:
@@ -541,6 +562,17 @@ def read_replay_settings(path):
 
 
 def read_replay(path):
+    """Return ``(snapshot, config)`` of a v1 or plain-sampling v2 report.
+
+    A v2 report with variance reduction cannot be reproduced from these two
+    values alone (``run_simulation`` would silently draw i.i.d. paths), so it
+    is refused; use ``read_replay_settings``, which also returns ``sampling``.
+    """
     report = read_report(path)
+    if (report["schema_version"] == 2
+            and report["sampling"]["variance_reduction"] != "none"):
+        raise ValueError(
+            "read_replay drops sampling; this schema v2 report uses variance_reduction="
+            f"{report['sampling']['variance_reduction']!r}. Use read_replay_settings instead.")
     snapshot = report["historical_data"]
     return snapshot, SimulationConfig(**report["simulation"])

@@ -471,6 +471,67 @@ a seed alone does not guarantee equality across NumPy versions. The report
 records versions but does not install or pin them. The checksum detects changes
 to the stored observations; it does not authenticate the provider.
 
+### Report schema v2 (opt-in, Python API)
+
+The CLI still writes schema v1 reports, unchanged byte for byte. Schema v2 is
+available from Python and is described by
+[`docs/report-schema-v2.json`](docs/report-schema-v2.json):
+
+```python
+from simulation.report import (SamplingConfig, SimulationConfig, run_simulation,
+                               write_report, read_report, read_replay_settings)
+
+report, paths = run_simulation(snapshot, SimulationConfig(n_sims=4096),
+                               schema_version=2,
+                               sampling=SamplingConfig("antithetic"))
+write_report(report, "reports/v2-antithetic/report.json")
+read_report("reports/v2-antithetic/report.json")   # offline replay check
+```
+
+v2 adds:
+
+- `measure: "physical"`: historical drift, not risk-neutral.
+- `model_parameters` per model, with units: `mu` in year^-1, `sigma` in year^-1/2.
+- `sampling`: `variance_reduction` (`none`, `antithetic` or `qmc`), RNG
+  convention, `qmc_scrambles`, `discretization`, `exact_on_grid` and `iid`.
+- `results.terminal_mean_estimator`: estimate and standard error for the
+  sampling actually used.
+- `convergence_estimator`: nested prefixes compared at equal cost (`n_evaluations`).
+
+JSON nulls follow fixed rules:
+
+- An infinite diagnostic ratio, such as the antithetic VRF at
+  `sigma*sqrt(T) = 0`, is stored as `null` with a note.
+- `results.risk_intervals` (with `units` and `parameter_scope`) and the v1
+  `convergence` block appear only for i.i.d. sampling (`none`). For other
+  sampling modes the report says why they are omitted.
+
+Reading and replay:
+
+- `read_report` reads and replays both v1 and v2, and rejects unknown
+  top-level keys or a non-integer `schema_version`.
+- `read_replay` refuses v2 reports that use variance reduction; use
+  `read_replay_settings` instead.
+
+Limitations:
+
+- Only `single_asset_gbm` has a v2 builder. The other model names in the
+  schema are reserved for later integration.
+- `main.py --replay` does not yet understand v2. Pending subcommands (E9.1).
+
+### Report plots (library)
+
+`src/simulation/report_plots.py` adds four dark-style Matplotlib figures. The
+CLI does not save them yet.
+
+- `plot_fan_chart`: simulated price percentiles 5/25/50/75/95 over time. These
+  are distribution percentiles, not confidence intervals.
+- `plot_loss_histogram`: losses `s0 - S_T`, with the VaR and CVaR estimates
+  and their Monte Carlo estimator CIs shaded.
+- `plot_variance_reduction_convergence`: `none`/`antithetic`/`control`/`qmc`
+  estimates versus `n_evaluations`, with ±2·SE bands.
+- `plot_correlation_heatmap`: a correlation matrix with fixed scale [-1, 1].
+
 ### Terminal-only Python API
 
 `simulation.gbm.simulate_terminal_batched(s0, mu, sigma, horizon, n_sims,
@@ -860,6 +921,8 @@ implemented yet; see `docs/plano-expansao.md`.
 - [x] Experimental causal volatility forecasting
 - [x] European option pricing: analytical Black-Scholes-Merton prices, Greeks and implied volatility
 - [x] Variance reduction: antithetic variates, control variates and randomized QMC (scrambled Sobol + Brownian bridge) with correct standard errors (`src/simulation/variance_reduction.py`)
+- [x] Report schema v2 (opt-in from Python; v1 stays the CLI default) and report plots: fan chart, loss histogram with CI bands, variance-reduction convergence, correlation heatmap
+- [ ] CLI subcommands (`simulate|price|risk|calibrate|diagnose|replay`) and `--config run.toml`
 - [ ] Monte Carlo European pricing compared with Black-Scholes
 - [x] Correlated multi-asset simulation: exact correlated GBM, buy-and-hold portfolio value, multi-asset calibration and CVaR contributions (`src/simulation/multi_asset.py`, `src/calibration/multi_asset.py`, `src/risk/decomposition.py`; library only, not yet in the CLI/report)
 
