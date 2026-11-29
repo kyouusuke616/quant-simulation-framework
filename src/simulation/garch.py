@@ -68,6 +68,14 @@ from simulation.base import BaseStochasticSimulator
 # the increment, the running log sum and the e*e product, plus about two
 # vectors allocated inside Generator.standard_t (normal and gamma draws).
 _WORK_VECTORS = 8
+# Batch-length float64 vectors counted by generate_terminal (on top of the
+# 8 n_sims output). tracemalloc (NumPy 2.5, CPython 3.13; independent of
+# steps) measured ~6.0 (default or scalar hook) and ~7.0 (array hook) for
+# batches >= 32768, but ~7.0-7.5 and ~8.0-8.25 below that size (NumPy only
+# elides temporaries of at least 256 KiB). 9 covers all measured cases.
+# Separate from _WORK_VECTORS so the generate_paths check is unchanged.
+_TERMINAL_WORK_VECTORS = 9
+_DEFAULT_MAX_BATCH = 100_000
 _RNG_CONVENTION = ("NumPy default_rng/PCG64; single stream; standard_t per step "
                    "(same order as backtest.garch.simulate_cumulative)")
 _LOG_MAX = math.log(np.finfo(np.float64).max)
@@ -372,6 +380,110 @@ class GarchTSimulator(BaseStochasticSimulator):
         paths, hvar = self._prices(True)
         assert hvar is not None
         return paths, hvar
+
+    def generate_terminal(self, *, batch_size: int | None = None) -> np.ndarray:
+        """Return terminal prices ``S_T`` as float64 ``(n_sims,)``, streamed.
+
+        Same recursion and law as ``generate_paths`` (module docstring)::
+
+            ln(S_T / s0) = sum_{t=1..steps} (mu + a_t + sqrt(h_t) * z_t)
+            h_{t+1}      = omega + alpha * h_t * z_t**2 + beta * h_t,  h_1 = h0
+
+        with ``mu`` the daily log-return location, ``h`` the daily conditional
+        variance (decimal^2 per trading day) and ``S_T = s0 * exp(...)`` in the
+        currency of ``s0`` after ``steps`` trading days.
+
+        Paths are processed in batches; each batch runs all ``steps`` keeping
+        only the state ``(h, total)`` of shape ``(n_batch,)`` and the per-step
+        work vectors, so memory is O(batch_size) and independent of ``steps``
+        (no ``(steps, n)`` matrix and no ``(steps + 1, n)`` bool mask).
+
+        RNG: the single ``self.rng`` stream; every day of a batch draws
+        ``rng.standard_t(nu, size=n_batch) * sqrt((nu - 2) / nu)``, and batch
+        ``b`` runs all days before batch ``b + 1``. The draw order therefore
+        differs from ``generate_paths`` and the result is NOT bit-identical to
+        ``generate_paths()[-1]`` for the same seed, except when one batch
+        covers all paths (``batch_size >= n_sims``): then the draws coincide
+        and the prices agree up to the ``exp`` rounding (a few ulp). Results
+        are deterministic for the same seed and the same ``batch_size``;
+        repeated calls advance ``self.rng``.
+
+        ``_drift_adjustment(step, h)`` is called with the read-only ``h`` of
+        the batch (shape ``(n_batch,)``) and may return a finite scalar or an
+        ``(n_batch,)`` array (bool rejected). Only predictable element-wise
+        rules are meaningful in streaming; cross-sectional rules (which
+        depend on the whole sample) are not supported, as in
+        ``generate_paths``.
+
+        ``batch_size=None`` picks ``min(n_sims, 100_000)`` reduced to fit
+        ``MAX_WORKING_BYTES``; the output ``8 * n_sims`` bytes plus
+        ``_TERMINAL_WORK_VECTORS`` float64 vectors of the batch length must fit
+        the budget, checked before allocating. Non-finite log prices or prices
+        that overflow or underflow to zero raise ``ValueError``.
+        """
+        mu, omega, alpha, beta, nu = self._params()
+        h0 = self.h0
+        n = self.n_sims
+        output_bytes = 8 * n
+        if batch_size is None:
+            room = (self.MAX_WORKING_BYTES - output_bytes) // (8 * _TERMINAL_WORK_VECTORS)
+            batch = int(min(n, _DEFAULT_MAX_BATCH, max(room, 1)))
+        else:
+            if (isinstance(batch_size, bool) or not isinstance(batch_size, Integral)
+                    or batch_size <= 0):
+                raise ValueError("batch_size must be a positive integer or None")
+            batch = int(min(batch_size, n))
+        required = output_bytes + 8 * _TERMINAL_WORK_VECTORS * batch
+        if required > self.MAX_WORKING_BYTES:
+            raise ValueError(
+                f"GARCH terminal arrays require {required} bytes (output "
+                f"{output_bytes}); limit is {self.MAX_WORKING_BYTES} bytes"
+            )
+        sd = np.sqrt((nu - 2) / nu)
+        log_s0 = math.log(self.s0)
+        out = np.empty(n, dtype=np.float64)
+        with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+            for start in range(0, n, batch):
+                stop = min(start + batch, n)
+                m = stop - start
+                h = np.full(m, h0)
+                total = np.zeros(m)
+                for step in range(self.steps):
+                    h_view = h.view()
+                    h_view.flags.writeable = False
+                    adj = self._drift_adjustment(step, h_view)
+                    z = self.rng.standard_t(nu, size=m) * sd
+                    e = np.sqrt(h) * z
+                    if isinstance(adj, (int, float)) and not isinstance(adj, bool) and adj == 0.0:
+                        total += mu + e
+                    else:
+                        if np.asarray(adj).dtype == np.bool_:
+                            raise ValueError("_drift_adjustment must not return bool values")
+                        adj_arr = np.asarray(adj, dtype=np.float64)
+                        if adj_arr.shape not in ((), (m,)) or not np.isfinite(adj_arr).all():
+                            raise ValueError(
+                                "_drift_adjustment must return a finite scalar or "
+                                "(n_batch,) array"
+                            )
+                        total += mu + e + adj_arr
+                    h = omega + alpha * e * e + beta * h
+                    del z, e, adj, h_view
+                if not np.isfinite(total).all():
+                    raise ValueError(
+                        "GARCH path exceeds finite precision (conditional variance or "
+                        "log price overflowed); reduce omega, h0 or the horizon"
+                    )
+                dest = out[start:stop]
+                if float(np.max(total)) >= _LOG_MAX or float(np.min(total)) <= _LOG_TINY:
+                    total += log_s0
+                    np.exp(total, out=dest)
+                else:
+                    np.exp(total, out=dest)
+                    dest *= self.s0
+                del h, total
+        if not math.isfinite(float(np.max(out))) or not float(np.min(out)) > 0.0:
+            raise ValueError("GARCH prices overflow or underflow float64")
+        return out
 
     # -------------------------------------------------------------- metadata
     def model_info(self) -> dict[str, Any]:
