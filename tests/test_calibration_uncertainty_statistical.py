@@ -222,6 +222,51 @@ def test_bootstrap_interval_matches_independent_reconstruction():
     assert out["interval"] == pytest.approx(list(ref), rel=1e-12)
 
 
+def test_bootstrap_batches_continue_one_rng_stream(monkeypatch):
+    """Several batches must draw fresh indices from one ``default_rng(seed)``.
+
+    The batch budget is lowered (private ``_BATCH_BYTES``) so that n = 750 and
+    500 replicates run in 10 batches of 50. The reference concatenates 10
+    successive ``block_indices`` calls on one generator; a generator re-seeded
+    per batch would repeat the first 50 replicates 10 times.
+    """
+    from calibration import uncertainty
+    monkeypatch.setattr(uncertainty, "_BATCH_BYTES", 32 * N * 50)
+    x = _normal_returns(np.random.default_rng(403))
+    out = sigma_block_bootstrap_interval(x, replicates=500, block_length=10, seed=9)
+    assert out["batch_size"] == 50
+    rng = np.random.default_rng(9)
+    idx = np.vstack([block_indices(N, 10, 50, rng=rng) for _ in range(10)])
+    assert not np.array_equal(idx[:50], idx[50:100])
+    sig = x[idx].std(axis=1, ddof=1) * math.sqrt(TRADING_DAYS)
+    assert out["interval"] == pytest.approx(list(np.quantile(sig, [0.025, 0.975])),
+                                            rel=1e-12)
+
+
+def test_block_bootstrap_mu_and_sigma_share_each_resample():
+    """Joint law of (mu*, sigma*): both come from the same resampled history.
+
+    ``propagate_parameter_uncertainty(method="block_bootstrap")`` is rebuilt
+    from one ``block_indices`` call with the same seed: per resample,
+    m* = mean, s* = std(ddof=1), sigma* = s*sqrt(252), mu* = 252 m* +
+    sigma*^2/2. Bands of mu (which depends on m* and s* jointly) and sigma
+    must match to rounding (rel 1e-10); taking m* from a different resample
+    than s* changes the mu band at the Monte Carlo scale (~1e-2 relative).
+    """
+    x = _normal_returns(np.random.default_rng(404))
+    out = propagate_parameter_uncertainty(x, S0, HORIZON, ALPHA, draws=500,
+                                          method="block_bootstrap", seed=9,
+                                          block_length=10)
+    sample = x[block_indices(N, 10, 500, rng=np.random.default_rng(9))]
+    sigma = sample.std(axis=1, ddof=1) * math.sqrt(TRADING_DAYS)
+    mu = TRADING_DAYS * sample.mean(axis=1) + 0.5 * sigma ** 2
+    for name, values in (("mu", mu), ("sigma", sigma)):
+        ref = np.quantile(values, [0.025, 0.5, 0.975])
+        band = out["parameters"][name]
+        assert [band["lower"], band["median"], band["upper"]] == pytest.approx(
+            list(ref), rel=1e-10), name
+
+
 # --------------------------------------------------------------------------
 # 3. Drift standard error versus empirical dispersion
 # --------------------------------------------------------------------------

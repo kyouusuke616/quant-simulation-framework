@@ -160,6 +160,12 @@ def test_near_constant_returns_rejected():
      * (0.01 + np.random.default_rng(1).integers(0, 2, size=300) * np.spacing(0.01)), {}),
     # Alternating around a non-zero mean: eps^2 constant up to rounding.
     (0.001 + 0.002 * np.tile([1.0, -1.0], 125), {"arch_lags": 1}),
+    # |mean| >> c (P3-A): centring rounding gives a relative eps^2 spread of
+    # ~4*delta/c (100 ulps at m/c = 100, 1e6 ulps at m/c = 1e6), yet eps^2 is
+    # exactly constant; before the absolute |eps| check LB(eps^2) gave p ~ 1e-266.
+    (0.01 + 0.0001 * np.tile([1.0, -1.0], 125), {}),
+    (0.05 + 0.0001 * np.tile([1.0, -1.0], 500), {}),
+    (1.0 + 1e-6 * np.tile([1.0, -1.0], 2048), {}),
 ])
 def test_squares_constant_up_to_rounding_are_undefined(x, kwargs):
     result = gbm_diagnostics(x, holm=True, **kwargs)
@@ -218,3 +224,45 @@ def test_ljung_box_squared_uses_demeaned_squares():
     rho = [np.dot(d[k:], d[:-k]) / np.dot(d, d) for k in range(1, 5)]
     q = 200 * 202 * sum(r**2 / (200 - k) for k, r in enumerate(rho, 1))
     assert row["statistic"] == pytest.approx(q, rel=1e-9)
+
+
+# --- Regressions for the second review of E7.1 (P3-A, P3-B) ---
+
+
+def test_arch_memory_budget_boundary_is_strict(monkeypatch):
+    from validation import diagnostics
+    x = _normal_returns(n=200)
+    q = 5
+    needed = 2 * 8 * (x.size - q) * (q + 1)
+    # Exactly at the budget: allowed (the guard is a strict ">").
+    monkeypatch.setattr(diagnostics, "MAX_WORKING_BYTES", needed)
+    assert gbm_diagnostics(x, lags=(5,), arch_lags=q)["heteroskedasticity"]["arch_lm"]["pvalue"] is not None
+    # One byte below the requirement: rejected before allocation.
+    monkeypatch.setattr(diagnostics, "MAX_WORKING_BYTES", needed - 1)
+    with pytest.raises(ValueError, match="MAX_WORKING_BYTES"):
+        gbm_diagnostics(x, lags=(5,), arch_lags=q)
+
+
+def test_tiny_relative_spread_stays_defined():
+    # Relative spread ~1e-10 (about 4.5e5 ulps) is information, not rounding:
+    # every test, including those on eps^2, must stay defined.
+    x = 1.0 + 1e-10 * np.random.default_rng(5).normal(size=500)
+    assert 1e-11 < np.ptp(x) / np.max(np.abs(x)) < 1e-8
+    result = gbm_diagnostics(x, holm=True)
+    assert result["multiple_testing"]["m"] == 11
+    assert all(t["pvalue"] is not None for t in result["tests"])
+
+
+@pytest.mark.parametrize("x", [
+    # Tick-size prices: ~81% zero returns.
+    np.diff(np.log(0.01 * (1000 + np.cumsum(
+        np.random.default_rng(0).choice([-1, 0, 0, 0, 0, 0, 0, 0, 0, 1], 2000))))),
+    # One and two isolated spikes.
+    np.where(np.arange(500) == 100, 0.01, 0.0),
+    np.where(np.arange(500) == 100, 0.01, 0.0) - np.where(np.arange(500) == 300, 0.01, 0.0),
+    # +-c with unequal counts: eps^2 is not constant.
+    0.01 * np.where(np.random.default_rng(0).random(400) < 0.6, 1.0, -1.0),
+])
+def test_plausible_series_keep_squares_defined(x):
+    result = gbm_diagnostics(x)
+    assert result["multiple_testing"]["m"] == 11

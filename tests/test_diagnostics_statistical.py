@@ -100,9 +100,11 @@ def test_size_under_iid_normal_slow():
     """R = 500, seed 20261128. Band 0.05 +- 3*sqrt(0.05*0.95/500) = [0.0208, 0.0792].
 
     Measured (SciPy 1.18.1): JB 0.068, AD 0.060, LB(r) 0.044/0.030/0.050,
-    LB(r^2) 0.040/0.038/0.050, ARCH 0.046, skew 0.068, kurt 0.060. JB is not
-    conservative here (0.068 > 0.05), consistent with its known liberal
-    small-sample behaviour; it stays within the band. 11 correlated tests at
+    LB(r^2) 0.040/0.038/0.050, ARCH 0.046, skew 0.068, kurt 0.060. JB's 0.068
+    is Monte Carlo noise (about +1.8 SE at R = 500), not liberal behaviour:
+    an independent MC of the reviewer measured the asymptotic JB size as
+    conservative, 0.0299 +- 0.0009 at n = 30 and 0.048 at n = 750. It stays
+    within the band. 11 correlated tests at
     ~0.997 coverage each: a spurious failure for a new seed is possible
     (<~3%), which is why the seed is fixed.
     """
@@ -132,7 +134,12 @@ def test_power_under_garch_fast():
 
 @pytest.mark.slow
 def test_power_under_garch_slow():
-    """R = 500, seed 7101; threshold 0.80 is > 25 SE below the measured 1.00.
+    """R = 500, seed 7101; threshold 0.80 (at most 400/500 rejections fails).
+
+    A binomial SE computed at the measured rate 1.00 is zero, so an "SE
+    margin" is not meaningful here. Instead: if the true power were only
+    0.968 (the weaker a = 0.10, b = 0.85 case below), P(<= 400/500) =
+    Binom(500, 0.968).cdf(400) ~ 2e-48, so a failure signals a real defect.
 
     Measured: ARCH-LM(5) 1.000, LB(r^2, 10) 1.000. (Exploratory, not asserted:
     a = 0.10, b = 0.85, seed 7103, R = 500 gave 0.968 and 0.978.)
@@ -397,6 +404,9 @@ def test_ad_pvalue_close_to_scipy_table_interpolation():
     rounding adds < 0.0005*|dp/dA| ~ 3e-4. Tolerance 0.01 = 2x that bound.
     At least 30 samples must fall inside the range so the check is not vacuous.
     """
+    from validation.diagnostics import _ANDERSON_ACCEPTS_METHOD
+    if not _ANDERSON_ACCEPTS_METHOD:
+        pytest.skip("this SciPy's stats.anderson has no method= (no interpolated p-value)")
     rng = np.random.default_rng(41)
     used, worst = 0, 0.0
     for k in range(400):
@@ -572,11 +582,17 @@ def test_ad_above_closed_form_range_reports_nortest_upper_bound():
     """
     cases = [np.random.default_rng(3).standard_cauchy(N_OBS)]
     rng = np.random.default_rng(80)
-    while len(cases) < 4:  # t(3) samples with A* just above 10
+    max_draws = 200  # 4 draws suffice with seed 80 (SciPy 1.18.1, NumPy 2.5.3)
+    for _ in range(max_draws):  # t(3) samples with A* just above 10
+        if len(cases) == 4:
+            break
         x = rng.standard_t(3, N_OBS)
         a = gbm_diagnostics(x)["normality"]["anderson_darling"]["modified_statistic"]
         if 10 <= a < 20:
             cases.append(x)
+    assert len(cases) == 4, (f"only {len(cases) - 1} t(3) samples with 10 <= A* < 20 "
+                             f"in {max_draws} draws (seed 80); the boundary region "
+                             "is not covered")
     for x in cases:
         res = gbm_diagnostics(x, holm=True)
         ad = res["normality"]["anderson_darling"]
@@ -586,4 +602,3 @@ def test_ad_above_closed_form_range_reports_nortest_upper_bound():
         assert isinstance(ad.get("note"), str) and ad["note"]
         assert ad["reject"] is True
         json.dumps(res, allow_nan=False)
-    json.dumps(res, allow_nan=False)

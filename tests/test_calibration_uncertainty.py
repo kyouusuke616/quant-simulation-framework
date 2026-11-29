@@ -123,3 +123,104 @@ def test_invalid_returns(bad):
 def test_extreme_draw_raises_clear_value_error():
     with pytest.raises(ValueError, match="parameter draw"):
         propagate_parameter_uncertainty(_returns(10) * 50, 100.0, 1e4, draws=50)
+
+
+# --- Regressions for the independent review of E7.2 (P3-1..P3-8) ---
+
+
+def test_docstrings_state_measured_and_correct_formulas():
+    from calibration import uncertainty
+    doc = drift_standard_error.__doc__
+    assert "252*s_d/sqrt(n) = sigma_a*sqrt(252)/sqrt(n)" in doc
+    assert "s_d*sqrt(252)/sqrt(n) = sigma_a/sqrt(years)" not in doc
+    prop = propagate_parameter_uncertainty.__doc__
+    assert "plug-in percentile" in prop and "0.893 (n = 10)" in prop
+    boot = sigma_block_bootstrap_interval.__doc__
+    assert "alpha = 0.10, beta = 0.85" in boot and "0.697 +- 0.027" in boot
+    assert "0.427 +- 0.029" in sigma_chi2_interval.__doc__
+    assert "depends on n and on" in uncertainty._bootstrap_moments.__doc__
+
+
+@pytest.mark.parametrize("call", [
+    lambda: propagate_parameter_uncertainty([1e154, -1e154, 0, 5e153], 100, 1, draws=5),
+    lambda: propagate_parameter_uncertainty(_returns(50), 10**400, 1.0, draws=5),
+    lambda: propagate_parameter_uncertainty(_returns(50), 100.0, 1.0, level=10**400),
+    lambda: drift_standard_error(_returns(50), level=10**400),
+])
+def test_overflow_is_value_error(call):
+    with pytest.raises(ValueError):
+        call()
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"replicates": 0}, {"replicates": True}, {"block_length": 0},
+    {"block_length": 2.5}, {"block_length": 10**6}, {"replicates": 10**7},
+])
+def test_decomposition_propagates_invalid_arguments(kwargs):
+    kw = {"draws": 10, "replicates": 10, **kwargs}
+    with pytest.raises(ValueError):
+        uncertainty_decomposition(_returns(600), 100.0, 1.0, **kw)
+
+
+def test_decomposition_short_sample_asymmetry_is_documented_behaviour():
+    r = _returns(5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        dec = uncertainty_decomposition(r, 100.0, 1.0, draws=10, replicates=10)
+    assert dec["calibration_uncertainty"]["sigma_block_bootstrap"] is None
+    assert "default needs n >= 10" in dec["calibration_uncertainty"]["sigma_block_bootstrap_note"]
+    with pytest.raises(ValueError):
+        uncertainty_decomposition(r, 100.0, 1.0, draws=10, replicates=10,
+                                  method="block_bootstrap")
+
+
+def test_results_do_not_alias_module_state_or_caller_input():
+    r = _returns(300)
+    out = propagate_parameter_uncertainty(r, 100.0, 1.0, draws=20)
+    out["units"]["mu"] = "changed"
+    assert propagate_parameter_uncertainty(r, 100.0, 1.0, draws=20)["units"]["mu"] == "year^-1"
+    mc = {"interval_kind": "monte_carlo_estimator", "level": 0.95, "var": {"lower": 1.0}}
+    dec = uncertainty_decomposition(r, 100.0, 1.0, draws=10, replicates=10, monte_carlo=mc)
+    mc["var"]["lower"] = -99.0
+    assert dec["monte_carlo_error"]["intervals"]["var"]["lower"] == 1.0
+    assert dec["monte_carlo_error"]["note"] is None
+
+
+def test_count_ceilings_and_bootstrap_batch_budget():
+    from calibration.uncertainty import MAX_DRAWS
+    r = _returns(100)
+    with pytest.raises(ValueError, match="MAX_DRAWS"):
+        propagate_parameter_uncertainty(r, 100.0, 1.0, draws=MAX_DRAWS + 1)
+    with pytest.raises(ValueError, match="MAX_DRAWS"):
+        sigma_block_bootstrap_interval(r, replicates=MAX_DRAWS + 1)
+    big = np.random.default_rng(3).normal(0.0, 0.01, 2_097_153)
+    with pytest.raises(ValueError, match="batch budget"):
+        sigma_block_bootstrap_interval(big, replicates=2, block_length=200)
+    ok = sigma_block_bootstrap_interval(big[:-1], replicates=2, block_length=200)
+    assert ok["batch_size"] == 1
+
+
+def test_warnings_point_to_caller_and_are_not_duplicated():
+    r = _returns(50)  # n/L = 5 < 10
+    for method in ("parametric", "block_bootstrap"):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            uncertainty_decomposition(r, 100.0, 1.0, draws=10, replicates=10, method=method)
+        hits = [w for w in caught if "blocks of length" in str(w.message)]
+        assert len(hits) == 1, (method, [str(w.message) for w in caught])
+        assert hits[0].filename == __file__
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        sigma_block_bootstrap_interval(r, replicates=10)
+    assert [w.filename for w in caught] == [__file__]
+
+
+def test_level_mismatch_note_and_library_versions():
+    import scipy
+    r = _returns(300)
+    mc = {"interval_kind": "monte_carlo_estimator", "level": 0.9}
+    dec = uncertainty_decomposition(r, 100.0, 1.0, draws=10, replicates=10, monte_carlo=mc)
+    assert "differs" in dec["monte_carlo_error"]["note"]
+    assert dec["calibration_uncertainty"]["library_versions"] == {
+        "numpy": np.__version__, "scipy": scipy.__version__}
+    json.dumps(dec, allow_nan=False)

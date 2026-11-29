@@ -5,8 +5,9 @@ Under constant-parameter GBM, daily log returns
 with dt = 1/252 years. These diagnostics test that hypothesis on historical
 returns (for example, the output of ``calibration.estimation.log_returns``):
 normality (Jarque-Bera, Anderson-Darling, skewness and excess kurtosis),
-linear dependence (Ljung-Box on r) and volatility clustering (Ljung-Box on r^2
-and Engle's ARCH-LM).
+linear dependence (Ljung-Box on r) and volatility clustering (Ljung-Box on the
+squared demeaned returns eps^2 = (r - mean r)^2 and Engle's ARCH-LM on the
+same eps^2).
 
 They measure **model error** (adequacy of the i.i.d. normal GBM law). They are
 not Monte Carlo error (sampling noise of simulated estimators) and not
@@ -105,6 +106,25 @@ def _is_constant(y: np.ndarray) -> bool:
     """True if ptp(y) <= _DEGENERATE_ULPS * eps * max|y| (y must be finite)."""
     top = float(np.max(np.abs(y)))
     return top == 0 or float(np.ptp(y)) <= _DEGENERATE_ULPS * np.finfo(np.float64).eps * top
+
+
+def _squares_constant(eps2: np.ndarray) -> bool:
+    """True if eps^2 = (x - mean x)^2 of the scaled series is constant up to rounding.
+
+    The relative test ``_is_constant(eps2)`` misses alternating m + c, m - c
+    with |m| >> c: computing eps = x - mean(x) is ill-conditioned there. The
+    rounding error of mean(x) (pairwise summation) and of the subtraction is
+    an *absolute* error of a few ulps of max|x|, while |eps| ~ c is small, so
+    the relative spread of eps^2 is about 4*delta/c and grows without bound as
+    |m|/c grows (100 ulps at m/c = 100). The rounding of |eps| itself is
+    absolute, hence |eps| is also compared with an absolute tolerance
+    ``_DEGENERATE_ULPS * eps * max|x|``; here max|x| = 1 after scaling (see
+    ``_as_returns``) and |eps| = sqrt(eps^2) adds only relative rounding.
+    """
+    if _is_constant(eps2):
+        return True
+    abs_eps = np.sqrt(eps2)
+    return float(np.ptp(abs_eps)) <= _DEGENERATE_ULPS * np.finfo(np.float64).eps
 
 
 def _positive_int(name: str, value: Any) -> int:
@@ -216,7 +236,7 @@ def _arch_lm(eps2: np.ndarray, q: int, alpha: float) -> dict[str, Any]:
     note = ("squared demeaned returns are constant (up to rounding) over the "
             "regression sample; R^2 and the ARCH-LM statistic are undefined and "
             "excluded from the multiple-testing count")
-    if _is_constant(y):
+    if _squares_constant(y):
         return _result("arch_lm", None, None, q, null, alpha, _REF_ARCH, lags=q,
                        note=note)
     design = np.column_stack([np.ones(n - q)] + [eps2[q - j:n - j] for j in range(1, q + 1)])
@@ -341,9 +361,11 @@ def gbm_diagnostics(returns: Any, *, lags: Iterable[int] = (5, 10, 20),
     <= 0, >= n, duplicated, non-integer or bool, empty ``lags``, ``arch_lags``
     with n - q <= q + 1 or above the memory budget, or alpha outside (0, 1).
     "Constant" means a spread ptp <= 64 ulps of max|y| after scaling (rounding
-    noise only). If eps^2 (overall, or over the ARCH regression sample) is constant
-    while r is not, e.g. alternating m + c, m - c, the
-    Ljung-Box on r^2 (or ARCH-LM) is undefined: statistic, pvalue and reject
+    noise only). eps^2 (overall, or over the ARCH regression sample) is also
+    treated as constant when ptp(|eps|) <= 64 ulps of max|r| (absolute
+    tolerance: centring is ill-conditioned when |mean| >> |eps|). If eps^2 is
+    constant while r is not, e.g. alternating m + c, m - c (any m/c), the
+    Ljung-Box on eps^2 (or ARCH-LM) is undefined: statistic, pvalue and reject
     are None with a ``note``, and it is excluded from ``m`` and from Holm. A
     non-finite auxiliary R^2 is handled the same way.
 
@@ -406,7 +428,7 @@ def gbm_diagnostics(returns: Any, *, lags: Iterable[int] = (5, 10, 20),
     eps = x - x.mean()
     eps2 = eps * eps
     sq_note = None
-    if _is_constant(eps2):
+    if _squares_constant(eps2):
         sq_note = ("squared demeaned returns are constant up to rounding (e.g. "
                    "alternating +-c); the Ljung-Box statistic on eps^2 is "
                    "undefined and excluded from the multiple-testing count")
@@ -451,7 +473,7 @@ def gbm_diagnostics(returns: Any, *, lags: Iterable[int] = (5, 10, 20),
             "They do not measure Monte Carlo error or calibration uncertainty of mu and sigma.",
             "Chi-square and normal p-values are asymptotic; Anderson-Darling uses the D'Agostino & Stephens (1986) closed-form approximation.",
             "Ljung-Box on squares and ARCH-LM both use eps^2 = (r - mean r)^2.",
-            "Ljung-Box on r^2 and ARCH-LM use df = h and df = q (no fitted ARMA parameters are subtracted).",
+            "Ljung-Box on eps^2 and ARCH-LM use df = h and df = q (no fitted ARMA parameters are subtracted).",
             "Statistics are invariant to rescaling; data are divided by max|r| internally.",
             "Non-rejection does not prove GBM adequacy; p-values are uncorrected unless Holm is requested.",
         ],
