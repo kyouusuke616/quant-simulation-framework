@@ -1,5 +1,8 @@
 """Structural checks for the E9.3 report figures (no pixel comparison)."""
 
+import json
+from pathlib import Path
+
 import matplotlib
 matplotlib.use("Agg")
 
@@ -16,6 +19,8 @@ from simulation.report_plots import (
     plot_loss_histogram,
     plot_variance_reduction_convergence,
 )
+from simulation.report import SamplingConfig, SimulationConfig, run_simulation
+from validation.statistics import control_estimator, convergence_with_estimator
 
 
 def _legend_texts(ax):
@@ -235,3 +240,140 @@ def test_correlation_heatmap_structure(tmp_path):
 def test_correlation_heatmap_rejects_invalid_inputs(corr, labels):
     with pytest.raises(ValueError):
         plot_correlation_heatmap(corr, labels)
+
+
+# ---------------------------------------------------------------------------
+# Extended coverage with real report outputs (testador_quant, target 789a650).
+
+_FIXTURE_V1 = Path(__file__).resolve().parent / "fixtures" / "report_v1_synthetic.json"
+
+
+@pytest.fixture(scope="module")
+def saved_v1():
+    return json.loads(_FIXTURE_V1.read_text(encoding="utf-8"))
+
+
+def _v2_report(saved, mode, n_sims=256):
+    config = SimulationConfig(**{**saved["simulation"], "n_sims": n_sims, "steps": 1})
+    return run_simulation(saved["historical_data"], config, schema_version=2,
+                          sampling=SamplingConfig(mode, 16))
+
+
+def test_convergence_with_real_qmc_and_control_checkpoints(saved_v1, tmp_path):
+    qmc_report, _ = _v2_report(saved_v1, "qmc")
+    plain_report, paths = _v2_report(saved_v1, "none")
+    qmc_rows = qmc_report["convergence_estimator"]["checkpoints"]
+    assert qmc_report["convergence_estimator"]["estimator"] == "qmc_estimator"
+    # Control variate: Y = S_T, X = log(S_T / s0) with exact mean (mu - sigma^2/2) T.
+    params = plain_report["model_parameters"]["single_asset_gbm"]
+    horizon = saved_v1["simulation"]["horizon"]
+    terminal = paths[-1]
+    x = np.log(terminal / params["s0"])
+    control_rows = convergence_with_estimator(
+        np.stack([terminal, x], axis=1),
+        control_estimator((params["mu"] - 0.5 * params["sigma"] ** 2) * horizon),
+        theoretical=plain_report["convergence_estimator"]["theoretical"], min_units=4)
+    theoretical = qmc_report["convergence_estimator"]["theoretical"]
+    figure = plot_variance_reduction_convergence(
+        {"qmc": qmc_rows, "control": control_rows}, theoretical=theoretical,
+        save_path=tmp_path / "vr-qmc-control.png")
+    est_ax, se_ax = figure.axes[:2]
+    method_lines = {line.get_label(): line for line in est_ax.lines
+                    if line.get_label() in ("Randomized QMC", "Control variate")}
+    assert set(method_lines) == {"Randomized QMC", "Control variate"}
+    assert method_lines["Randomized QMC"].get_marker() == "D"
+    assert method_lines["Control variate"].get_marker() == "^"
+    assert method_lines["Randomized QMC"].get_color() != method_lines["Control variate"].get_color()
+    # QMC cost axis counts every scramble: n_evaluations = n_units * R.
+    np.testing.assert_allclose(method_lines["Randomized QMC"].get_xdata(),
+                               [row["n_evaluations"] for row in qmc_rows])
+    assert all(row["n_evaluations"] == 16 * row["n_units"] for row in qmc_rows)
+    np.testing.assert_allclose(method_lines["Randomized QMC"].get_ydata(),
+                               [row["estimate"] for row in qmc_rows])
+    texts = _legend_texts(est_ax)
+    assert "Randomized QMC: ±2·SE of estimator" in texts
+    assert "Control variate: ±2·SE of estimator" in texts
+    assert f"Theoretical value: {theoretical:.4g}" in texts
+    assert len([c for c in est_ax.collections if isinstance(c, PolyCollection)]) == 2
+    assert {line.get_label() for line in se_ax.lines} == {"Randomized QMC", "Control variate"}
+    _assert_dark_style(figure)
+    assert (tmp_path / "vr-qmc-control.png").is_file()
+
+
+def test_convergence_with_real_antithetic_and_plain_checkpoints(saved_v1):
+    series = {mode: _v2_report(saved_v1, mode)[0]["convergence_estimator"]["checkpoints"]
+              for mode in ("none", "antithetic")}
+    figure = plot_variance_reduction_convergence(series)
+    est_ax, se_ax = figure.axes[:2]
+    # One antithetic pair has no SE: its first checkpoint is skipped on the SE panel.
+    anti_rows = series["antithetic"]
+    expected_se_points = sum(row["standard_error"] is not None for row in anti_rows)
+    anti_se = next(line for line in se_ax.lines if line.get_label() == "Antithetic variates")
+    assert len(anti_se.get_xdata()) == expected_se_points
+    assert not any(line.get_label().startswith("Theoretical") for line in est_ax.lines)
+
+
+@pytest.mark.parametrize("percentiles, center_label", [
+    ((1, 10, 50, 90, 99), "Median of simulated prices (p50)"),
+    ((2.5, 10, 25, 50, 75, 90, 97.5), "Median of simulated prices (p50)"),
+    ((10, 40, 90), "Simulated price percentile p40"),
+    ((0, 50, 100), "Median of simulated prices (p50)"),
+])
+def test_fan_chart_non_default_percentiles(percentiles, center_label):
+    paths = _paths()
+    figure = plot_fan_chart(paths, 2.0, percentiles=percentiles)
+    ax = figure.axes[0]
+    bands = [c for c in ax.collections if isinstance(c, PolyCollection)]
+    n_pairs = len(percentiles) // 2
+    assert len(bands) == n_pairs
+    texts = _legend_texts(ax)
+    for index in range(n_pairs):
+        lower, upper = percentiles[index], percentiles[-1 - index]
+        assert f"Simulated price percentiles p{lower:g}-p{upper:g}" in texts
+    assert center_label in texts
+    center = next(line for line in ax.lines if line.get_label() == center_label)
+    np.testing.assert_allclose(
+        center.get_ydata(), np.percentile(paths, percentiles[n_pairs], axis=1))
+    # Outer band at the final date spans the requested extreme percentiles.
+    outer = bands[0].get_paths()[0].vertices
+    final_y = outer[np.isclose(outer[:, 0], 2.0), 1]
+    np.testing.assert_allclose(
+        [final_y.min(), final_y.max()],
+        np.percentile(paths[-1], [percentiles[0], percentiles[-1]]))
+
+
+def test_loss_histogram_with_real_v2_risk_intervals(saved_v1, tmp_path):
+    report, paths = _v2_report(saved_v1, "none")
+    block = report["results"]["risk_intervals"]
+    assert block["units"]["var"] == "asset_price_currency"
+    figure = plot_loss_histogram(paths[-1], report["last_price"], block,
+                                 save_path=tmp_path / "loss-v2.png")
+    ax = figure.axes[0]
+    confidence = saved_v1["simulation"]["confidence"]
+    var, cvar = block["var"], block["cvar"]
+    texts = _legend_texts(ax)
+    var_label = f"VaR {100 * confidence:g}% estimate: {var['estimate']:.2f}"
+    cvar_label = f"CVaR {100 * confidence:g}% estimate: {cvar['estimate']:.2f}"
+    assert var_label in texts and cvar_label in texts
+    assert any(t == f"Monte Carlo CI ({100 * block['level']:g}%) of VaR estimator: "
+               f"[{var['lower']:.2f}, {var['upper']:.2f}]" for t in texts)
+    assert any(t.startswith("Monte Carlo CI (95%) of CVaR estimator") for t in texts)
+    xs = {line.get_label(): line.get_xdata()[0] for line in ax.lines}
+    assert xs[var_label] == var["estimate"]
+    assert xs[cvar_label] == cvar["estimate"]
+    # Every simulated path is counted once in the histogram.
+    heights = sum(p.get_height() for c in ax.containers for p in c.patches)
+    assert heights == paths.shape[1]
+    _assert_dark_style(figure)
+    assert (tmp_path / "loss-v2.png").is_file()
+
+
+def test_loss_histogram_with_single_path_v2_block(saved_v1):
+    config = SimulationConfig(**{**saved_v1["simulation"], "n_sims": 1, "steps": 1})
+    report, paths = run_simulation(saved_v1["historical_data"], config, schema_version=2)
+    block = report["results"]["risk_intervals"]
+    figure = plot_loss_histogram(paths[-1], report["last_price"], block)
+    texts = _legend_texts(figure.axes[0])
+    # The CVaR CI is undefined for one path: no CVaR span, but the estimate line stays.
+    assert not any("of CVaR estimator" in t for t in texts)
+    assert any(t.startswith("CVaR 95% estimate:") for t in texts)
