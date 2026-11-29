@@ -57,9 +57,13 @@ from simulation.base import BaseStochasticSimulator
 # _SCRATCH_VECTORS float64/int64 vectors of this length (~3 MiB), independent
 # of steps * n_sims; it is added to the memory check explicitly.
 _PATH_CHUNK = 65_536
-# Upper bound on chunk/batch-sized scratch vectors alive at once: counts,
-# nonzero index, nonzero counts, and the jump sizes (Kou: ups, up gammas,
-# down gammas; Merton uses fewer).
+# Upper bound on chunk/batch-sized float64/int64 scratch vectors alive at
+# once, counted per model in ``_add_jump_sums`` (including the float64 copies
+# NumPy would make for the Gamma shapes and the gathered ``out[index]``
+# temporary of the scatter-add). Merton peaks at 5 (counts, index, float
+# counts, jump sums, normals) and Kou at 5 (counts, index, down counts,
+# float shape, gamma draws); 6 leaves one vector of headroom. The draws do
+# not depend on this value.
 _SCRATCH_VECTORS = 6
 
 
@@ -200,8 +204,10 @@ class _JumpDiffusionSimulator(BaseStochasticSimulator):
         Each batch is a view of the output filled in place. The budget,
         checked before any allocation or sampling, is ``8*n_sims`` for the
         output plus ``8*_SCRATCH_VECTORS*min(batch_size, n_sims)`` for the
-        batch scratch (an upper bound). It excludes Python/NumPy overhead
-        and is not an RSS limit. Results depend on ``batch_size``.
+        batch scratch (an upper bound for both models, counted in
+        ``_SCRATCH_VECTORS``; tracemalloc peaks are tested against it). It
+        excludes Python/NumPy object overhead and is not an RSS limit.
+        Results depend on ``batch_size``.
         """
         for name, value in (("batch_size", batch_size),
                             ("max_working_bytes", max_working_bytes)):
@@ -258,14 +264,19 @@ class MertonJumpSimulator(_JumpDiffusionSimulator):
         index = np.flatnonzero(counts)
         if index.size == 0:
             return
+        # Live scratch (vectors of len(counts)): counts, index, n, jumps, z
+        # = 5 at most; z and n are released before the scatter-add gathers
+        # the out[index] temporary (counts, index, jumps, gathered = 4).
         n = counts[index].astype(np.float64)
         jumps = n * self.jump_mean
         if self.jump_std > 0:
             z = self.size_rng.standard_normal(size=index.size)
             np.sqrt(n, out=n)
             n *= z
+            del z
             n *= self.jump_std
             jumps += n
+        del n
         out[index] += jumps
 
 
@@ -309,10 +320,22 @@ class KouJumpSimulator(_JumpDiffusionSimulator):
         index = np.flatnonzero(counts)
         if index.size == 0:
             return
+        # Same draws, in the same order, as passing the integer counts to
+        # gamma (NumPy converts the shape to float64 internally); converting
+        # explicitly and releasing each vector when done keeps the live
+        # scratch at counts, index, down counts, float shape and one gamma
+        # draw: 5 vectors of len(counts) at most (see _SCRATCH_VECTORS).
         n = counts[index]
         ups = self.size_rng.binomial(n, self.p_up)
-        up_sum = self.size_rng.gamma(ups, 1.0 / self.eta_up)
         n -= ups  # Downward jump counts.
-        down_sum = self.size_rng.gamma(n, 1.0 / self.eta_down)
+        shape = ups.astype(np.float64)
+        del ups
+        up_sum = self.size_rng.gamma(shape, 1.0 / self.eta_up)
+        del shape  # Release before the next copy is created.
+        shape = n.astype(np.float64)
+        del n
+        down_sum = self.size_rng.gamma(shape, 1.0 / self.eta_down)
+        del shape
         up_sum -= down_sum
+        del down_sum
         out[index] += up_sum

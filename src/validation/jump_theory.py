@@ -197,8 +197,9 @@ def merton_log_mixture(s0: float, mu: float, sigma: float, horizon: float,
 
     Component ``n = 0..n_max`` has weight ``P(N_T = n)``, mean
     ``ln S0 + (mu - sigma^2/2 - lambda*k)T + n*m_J`` and variance
-    ``sigma^2*T + n*delta^2``; a zero variance is an atom. ``n_max =
-    poisson.isf(TRUNCATION_TAIL, lambda*T)`` (0 when ``lambda*T = 0``);
+    ``sigma^2*T + n*delta^2``; a zero variance is an atom. ``n_max`` is the
+    smallest integer from ``poisson.isf(TRUNCATION_TAIL, lambda*T)`` upward
+    with ``P(N_T > n_max) < TRUNCATION_TAIL`` (0 when ``lambda*T = 0``);
     weights are not renormalized and ``truncated_mass = P(N_T > n_max)``
     bounds the absolute CDF error. Returns a dict with ``weights``,
     ``means``, ``variances`` (float64 arrays), ``n_max`` and
@@ -212,6 +213,12 @@ def merton_log_mixture(s0: float, mu: float, sigma: float, horizon: float,
         raise ValueError(_OVERFLOW)
     if lam_t > 0:
         n_max = int(poisson.isf(TRUNCATION_TAIL, lam_t))
+        # isf is accurate only to rounding: P(N > n_max) can land at
+        # 1.004e-14. Step up (1-2 steps in practice) until the stated bound
+        # P(N_T > n_max) < TRUNCATION_TAIL holds for the reported mass.
+        while (n_max + 1 <= MAX_COMPONENTS
+               and poisson.sf(n_max, lam_t) >= TRUNCATION_TAIL):
+            n_max += 1
         if n_max + 1 > MAX_COMPONENTS:
             raise ValueError(
                 f"lambda*T = {lam_t} needs {n_max + 1} mixture components; "
