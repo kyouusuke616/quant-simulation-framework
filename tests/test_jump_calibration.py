@@ -2,6 +2,7 @@
 
 import json
 import math
+import tracemalloc
 
 import numpy as np
 import pandas as pd
@@ -9,6 +10,7 @@ import pytest
 from scipy.stats import norm, poisson
 
 from calibration.estimation import TRADING_DAYS
+import calibration.jumps as jumps_module
 from calibration.jumps import (
     PARAM_NAMES,
     fit_merton_jumps,
@@ -113,3 +115,72 @@ def test_prices_validation():
         fit_merton_jumps(pd.Series([100.0, 101.0]))
     with pytest.raises(ValueError):
         fit_merton_jumps(pd.Series([100.0, -1.0, 101.0]))
+
+
+# --- Identifiability warning based on estimated uncertainty (P2-E4.3-1) -----
+
+_POOR_SEPARATION = "jumps and diffusion are poorly separated"
+
+
+def _poorly_separated(fit):
+    return [w for w in fit["warnings"] if w.startswith(_POOR_SEPARATION)]
+
+
+@pytest.mark.parametrize("lam, delta, data_seed", [(200.0, 0.005, 9), (100.0, 0.004, 13)])
+def test_high_intensity_small_jumps_warns_from_uncertainty(lam, delta, data_seed):
+    # "lambda high, delta small": the mixture is nearly normal, lambda-hat is
+    # interior and far below the truth (27 vs 200; 3.2 vs 100), sigma-hat is
+    # biased by > 4 reported SE, and no fixed-threshold check fires. Only the
+    # uncertainty-based warning (SE(lambda)/lambda ~ 0.8 / 2.1) catches it.
+    x = _merton_returns(5000, 0.08, 0.1, lam, 0.0, delta, seed=data_seed)
+    fit = fit_merton_jumps_returns(x, n_starts=4, seed=0)
+    assert 1.0 < fit["jump_intensity"] < 0.5 * lam
+    assert fit["std_errors"] is not None
+    assert len(_poorly_separated(fit)) == 1, fit["warnings"]
+    assert "standard errors are not reliable" in _poorly_separated(fit)[0]
+
+
+def test_well_identified_fit_does_not_warn(synthetic):
+    _, fit = synthetic
+    assert not _poorly_separated(fit), fit["warnings"]
+
+
+def test_unavailable_covariance_warns(synthetic, monkeypatch):
+    x, _ = synthetic
+    monkeypatch.setattr(jumps_module, "_hessian",
+                        lambda f, theta, steps: -np.eye(theta.size))
+    fit = fit_merton_jumps_returns(x, n_starts=1, seed=0)
+    assert fit["std_errors"] is None
+    assert any("not positive definite" in w for w in fit["warnings"])
+    assert len(_poorly_separated(fit)) == 1
+
+
+def test_high_intensity_at_bound_keeps_fixed_small_jump_warning():
+    # Same regime, data seed 2: lambda-hat hits LAMBDA_MAX = 252 and the
+    # fixed "lambda*dt >= 0.5 with small delta" warning must still fire.
+    x = _merton_returns(5000, 0.08, 0.1, 200.0, 0.0, 0.005, seed=2)
+    fit = fit_merton_jumps_returns(x, n_starts=4, seed=0)
+    assert any(w.startswith("lambda*dt = ") and "small jumps" in w
+               for w in fit["warnings"]), fit["warnings"]
+
+
+# --- Memory budget of one likelihood + gradient evaluation (P3-E4.3-b) -------
+
+def test_gradient_evaluation_peak_memory_within_budget():
+    # Budget: _WORK_ARRAYS (n_obs, n_max + 1) float64 arrays. Measured peak is
+    # ~7.0 arrays (10.0 before the fix, i.e. 25% above the old budget of 8);
+    # the 1-array headroom absorbs NumPy temporaries and O(n_obs) vectors.
+    x = np.random.default_rng(0).standard_t(4, 100_000) * 0.01
+    prob = jumps_module._Problem(x, DT)
+    u = prob.encode(0.05, 0.18, 8.0, -0.02, 0.05)
+    prob.nll_and_grad(u)  # warm-up outside the measurement
+    budget = 8 * x.size * (prob.n_max + 1) * jumps_module._WORK_ARRAYS
+    tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        nll, grad = prob.nll_and_grad(u)
+        peak = tracemalloc.get_traced_memory()[1] - base
+    finally:
+        tracemalloc.stop()
+    assert math.isfinite(nll) and np.all(np.isfinite(grad))
+    assert peak <= budget, (peak / 2**20, budget / 2**20)

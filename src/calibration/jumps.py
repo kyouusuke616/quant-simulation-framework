@@ -34,6 +34,10 @@ Identifiability and inference caveats (documented, not corrected):
 * ``lambda -> 0``: ``m_J`` and ``delta`` are not identified. ``lambda*dt``
   large with small jumps: the mixture approaches a normal and essentially only
   the total variance ``sigma^2 + lambda*(m_J^2 + delta^2)`` is identified.
+  The point estimate may then look interior and unremarkable (e.g. lambda-hat
+  ~ 25 for a true 200), so an uncertainty-based warning (relative SE of
+  lambda, sigma-lambda correlation) is also emitted; see
+  :func:`fit_merton_jumps_returns`.
 * The likelihood-ratio test of GBM (``lambda = 0``) against Merton is NOT
   chi-square: ``lambda = 0`` lies on the boundary of the parameter space and
   ``m_J``, ``delta`` are absent under the null (Davies' problem). AIC/BIC are
@@ -74,7 +78,11 @@ SIGMA_FLOOR = 1e-3                # year^-1/2, see module docstring
 DELTA_FLOOR = 1e-4                # log-price units
 TRUNCATION_TAIL = 1e-14           # Poisson mass neglected beyond n_max
 MAX_WORKING_BYTES = 512 * 1024**2  # memory budget of one likelihood evaluation
-_WORK_ARRAYS = 8                  # (n_obs, n_max + 1) float64 arrays alive at once
+# (n_obs, n_max + 1) float64 arrays alive at once. Measured with tracemalloc
+# in ``_Problem.nll_and_grad`` (gradient path, n_obs = 100_000): peak 7.005
+# arrays after dead intermediates are freed early (it was 10.0 before); 8
+# leaves ~1 array of headroom for NumPy temporaries. Regression-tested.
+_WORK_ARRAYS = 8
 _LAMBDA_SCALE = 25.2              # optimizer variable u2 = lambda / _LAMBDA_SCALE
 _NLL_CAP = 1e300                   # returned for a non-finite nll
 _GRAD_CAP = 1e30                   # cap on |gradient| components (scaled variables)
@@ -154,13 +162,16 @@ def _loglik_terms(x: FloatArray, a: float, sigma: float, lam: float, m_j: float,
         comp = (log_pois - 0.5 * (_LOG_2PI + np.log(var)))[None, :] - 0.5 * z2
     peak = comp.max(axis=1)
     weights = np.exp(comp - peak[:, None])
+    del comp                      # dead (n_obs, n_max+1) arrays are freed early
     total = weights.sum(axis=1)
     ell = peak + np.log(total)                                    # (n_obs,)
     loglik = float(ell.sum())
     if not gradient:
         return loglik, None
     post = weights / total[:, None]                               # posterior of N
+    del weights
     r_over_v = resid / var[None, :]
+    del resid
     d_var = 0.5 * (r_over_v * r_over_v - 1.0 / var[None, :])      # d log phi / d var
     g_a = dt * float((post * r_over_v).sum())
     g_lnsigma = 2.0 * sigma * sigma * dt * float((post * d_var).sum())
@@ -334,12 +345,30 @@ def _hessian(f: Any, theta: FloatArray, steps: FloatArray) -> FloatArray:
 
 _HESS_FLOORS = np.array([0.1, 0.01, 1.0, 0.01, 0.01])  # typical scale per parameter
 _HESS_REL_STEP = 1e-4                                  # ~ eps**(1/4)
+# Uncertainty-based identifiability warning (see fit_merton_jumps_returns).
+# Thresholds chosen from synthetic fits (N = 5000, n_starts = 4, seed = 0):
+# well-identified regimes gave SE(lambda)/lambda <= 0.26 and
+# |corr(sigma, lambda)| <= 0.59 (37 fits); the "lambda high, delta small"
+# regime gave SE(lambda)/lambda >= 0.73 and |corr| >= 0.49 (8 interior fits).
+# SE/lambda >= 0.5 means the Wald 95% interval for lambda reaches ~0.
+_ID_REL_SE_MAX = 0.5
+_ID_CORR_MAX = 0.8
 
 
 def fit_merton_jumps_returns(returns: Any, *, n_starts: int = 8, seed: int | None = 0,
                              dt: float = 1.0 / TRADING_DAYS,
                              maxiter: int = 1000) -> dict[str, Any]:
     """Merton jump-diffusion MLE from daily log-returns (see module docstring).
+
+    The estimator is the exact (truncated) Poisson-normal mixture likelihood
+    of Press (1967); the unbounded likelihood as ``sigma -> 0`` and the
+    resulting need for a floor are discussed by Honoré (1998). References
+    (not checked against the originals):
+
+    * Press, S. J. (1967). A compound events model for security prices.
+      *Journal of Business* 40(3), 317-335.
+    * Honoré, P. (1998). Pitfalls in estimating jump-diffusion models.
+      Working Paper, University of Aarhus.
 
     Parameters
     ----------
@@ -366,7 +395,19 @@ def fit_merton_jumps_returns(returns: Any, *, n_starts: int = 8, seed: int | Non
       from the inverse of the central finite-difference Hessian of the nll in
       ``(mu, sigma, lambda, m_J, delta)``, or ``None`` when an estimate is at a
       bound or the Hessian is not positive definite;
-    * ``warnings``: identifiability and convergence warnings (strings);
+    * ``warnings``: identifiability and convergence warnings (strings).
+      Besides fixed-threshold checks on the point estimate (bounds,
+      ``lambda*T < 1``, ``lambda*dt >= 0.5`` with small ``delta``, jump size
+      below the daily diffusion sd), an uncertainty-based warning is added
+      when ``SE(lambda)/lambda >= 0.5``, when the estimated
+      ``|corr(sigma, lambda)| >= 0.8`` (from the inverse Hessian), or when
+      that covariance is unavailable (Hessian not finite or not positive
+      definite). It targets the "lambda high, delta small" regime, where the
+      mixture is close to a normal, the point estimate of ``lambda`` can sit
+      far below the truth without tripping the fixed checks, and ``sigma`` is
+      biased upward. When it fires, the reported ``std_errors`` (of all
+      parameters, not only ``lambda``) are NOT reliable: the quadratic
+      approximation of the likelihood fails and the bias can be several SE;
     * ``dt``, ``n_max``, ``seed``, ``bounds``, ``optimizer``, ``rng``,
       ``model_comparison_note``.
     """
@@ -462,15 +503,32 @@ def fit_merton_jumps_returns(returns: Any, *, n_starts: int = 8, seed: int | Non
         eig_ok = bool(np.all(np.isfinite(hess)))
         if eig_ok:
             eig_ok = bool(np.min(np.linalg.eigvalsh(hess)) > 0.0)
+        id_reason: str | None = None
         if not eig_ok:
             warnings.append("numerical Hessian is not positive definite: "
                             "standard errors omitted (flat or non-identified direction)")
+            id_reason = "the covariance of the estimates is unavailable"
         else:
             cov = np.linalg.inv(hess)
             diag = np.diag(cov)
             std_errors = {
                 name: (float(math.sqrt(v)) if math.isfinite(v) and v > 0.0 else None)
                 for name, v in zip(PARAM_NAMES, diag)}
+            se_sig, se_lam = std_errors["sigma"], std_errors["jump_intensity"]
+            if se_sig is None or se_lam is None or not math.isfinite(cov[1, 2]):
+                id_reason = "the covariance of sigma and lambda is unavailable"
+            else:
+                rel_se = se_lam / lam
+                corr = float(cov[1, 2]) / (se_sig * se_lam)
+                if rel_se >= _ID_REL_SE_MAX or abs(corr) >= _ID_CORR_MAX:
+                    id_reason = (f"SE(lambda)/lambda = {rel_se:.3g}, "
+                                 f"corr(sigma, lambda) = {corr:.3g}")
+        if id_reason is not None:
+            warnings.append(
+                f"jumps and diffusion are poorly separated ({id_reason}; thresholds "
+                f"SE/lambda >= {_ID_REL_SE_MAX:g} or |corr| >= {_ID_CORR_MAX:g}): "
+                "lambda may be far from the truth and sigma biased; the standard "
+                "errors are not reliable in this regime")
 
     return {
         "model": "merton_jump_diffusion",
