@@ -10,12 +10,17 @@ import sys
 # Allow `python main.py` from the repository without installing the package.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
+from calibration.cache import SnapshotCache
 from calibration.data import download_prices
 from calibration.fundamentals import download_company, format_company, normalize_ticker
 from simulation.plotting import (plot_convergence, plot_final_distribution,
                                 plot_paths)
-from simulation.report import (SimulationConfig, historical_snapshot, read_report,
-                              run_simulation, write_report)
+from simulation.report import (SimulationConfig, historical_snapshot, prices_from_snapshot,
+                              read_report, run_simulation, write_report)
+
+# Requested-period label recorded for local CSV data: the whole file is the
+# sample, so the --period value is not applied (CsvPriceProvider ignores it).
+CSV_PERIOD_LABEL = "full_file"
 
 
 def positive_int(value: str) -> int:
@@ -119,7 +124,55 @@ def build_parser() -> argparse.ArgumentParser:
                         help="absolute annual drift perturbation (default: 0.02)")
     parser.add_argument("--sigma-relative-delta", type=unit_interval, default=0.2,
                         help="relative volatility perturbation (default: 0.2)")
+    data = parser.add_argument_group("price data (new runs only)")
+    source = data.add_mutually_exclusive_group()
+    source.add_argument("--offline", action="store_true",
+                        help="use the latest cached snapshot for --ticker/--period from "
+                             "--cache-dir; never uses the network (no company data)")
+    source.add_argument("--prices-csv", type=Path, metavar="PATH",
+                        help="local CSV with 'date' and 'close' columns (adjusted daily "
+                             "closes); --period is ignored and no company data is fetched")
+    data.add_argument("--cache-dir", type=Path, metavar="DIR",
+                      help="snapshot cache: new downloads/CSV reads are stored here "
+                           "(never overwritten); required by --offline")
     return parser
+
+
+def acquire_snapshot(args, parser) -> dict:
+    """Return the historical snapshot of a new run from its configured source.
+
+    Online (default): ``download_prices`` via yfinance. ``--prices-csv``: a
+    local CSV validated by ``validate_prices``. ``--offline``: the latest
+    cached snapshot, verified by checksum, with no provider or network call;
+    a missing cache is an error, never a silent download. With ``--cache-dir``
+    a freshly acquired snapshot is stored without overwriting other entries.
+    """
+    if args.offline:
+        cache = SnapshotCache(args.cache_dir)
+        snapshot = cache.latest(args.ticker, args.period)
+        prices_from_snapshot(snapshot)  # verified again before use
+        print(f"Modo offline: snapshot em cache de {snapshot['retrieved_at']} "
+              f"({snapshot['count']} preços, sha256 {snapshot['sha256'][:12]}...).")
+        return snapshot
+    retrieved_at = datetime.now(timezone.utc).isoformat()
+    if args.prices_csv is not None:
+        from calibration.providers import CsvPriceProvider
+        provider = CsvPriceProvider(args.prices_csv)
+        prices = provider.fetch(args.ticker, CSV_PERIOD_LABEL)
+        snapshot = historical_snapshot(prices, ticker=args.ticker, period=CSV_PERIOD_LABEL,
+                                       retrieved_at=retrieved_at, source=provider.source)
+    else:
+        try:
+            prices = download_prices(args.ticker, period=args.period)
+        except Exception as exc:
+            parser.exit(1, f"Não foi possível obter preços de {args.ticker}: {exc}. "
+                        "Confira o ticker, o período e a conexão e tente novamente.\n")
+        snapshot = historical_snapshot(prices, ticker=args.ticker, period=args.period,
+                                       retrieved_at=retrieved_at)
+    if args.cache_dir is not None:
+        stored = SnapshotCache(args.cache_dir).store(snapshot)
+        print(f"Snapshot em cache: {stored}")
+    return snapshot
 
 
 def default_report_path() -> Path:
@@ -269,6 +322,12 @@ def main(argv: list[str] | None = None) -> None:
         args.report = default_report_path()
     check_destination(args.report)
     company = None
+    if args.replay and (args.offline or args.prices_csv is not None
+                        or args.cache_dir is not None):
+        parser.error("--replay already uses the report's saved data; "
+                     "--offline/--prices-csv/--cache-dir apply only to new runs")
+    if args.offline and args.cache_dir is None:
+        parser.error("--offline requires --cache-dir")
     if args.replay:
         saved = read_report(args.replay)
         snapshot = saved["historical_data"]
@@ -333,16 +392,13 @@ def main(argv: list[str] | None = None) -> None:
                     print(exc)
                 except (EOFError, KeyboardInterrupt):
                     parser.error("Informe uma ação com --ticker (ex.: --ticker PETR4.SA).")
-        print(f"Consultando {args.ticker}...")
-        company = download_company(args.ticker)
-        print(format_company(company))
-        try:
-            prices = download_prices(args.ticker, period=args.period)
-        except Exception as exc:
-            parser.exit(1, f"Não foi possível obter preços de {args.ticker}: {exc}. "
-                        "Confira o ticker, o período e a conexão e tente novamente.\n")
-        snapshot = historical_snapshot(prices, ticker=args.ticker, period=args.period,
-                                       retrieved_at=datetime.now(timezone.utc).isoformat())
+        if args.offline or args.prices_csv is not None:
+            print(f"{args.ticker}: dados locais; indicadores da empresa não consultados.")
+        else:
+            print(f"Consultando {args.ticker}...")
+            company = download_company(args.ticker)
+            print(format_company(company))
+        snapshot = acquire_snapshot(args, parser)
         config = SimulationConfig(args.horizon, args.steps, args.n_sims,
                                   args.seed, args.confidence)
     report, paths = run_simulation(snapshot, config, historical_config,

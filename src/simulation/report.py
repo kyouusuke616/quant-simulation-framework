@@ -1,6 +1,6 @@
 """JSON simulation records with historical snapshots for offline replay."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from hashlib import sha256
 from importlib.metadata import version
 import json
@@ -68,6 +68,13 @@ SUPPORTED_SCHEMA_VERSIONS = (1, 2)
 REPORT_MODELS_V2 = ("single_asset_gbm", "gbm_t_shocks", "merton_jump", "kou_jump",
                     "heston", "garch_t", "multi_asset_gbm", "black_scholes_mc")
 REPLAYABLE_MODELS_V2 = ("single_asset_gbm",)
+#: Top-level keys allowed by schema v2; must equal the ``properties`` of
+#: ``docs/report-schema-v2.json`` (``additionalProperties: false``).
+REPORT_V2_TOP_LEVEL_KEYS = frozenset({
+    "schema_version", "model", "measure", "historical_data", "last_price", "parameters",
+    "model_parameters", "simulation", "sampling", "conventions", "results", "convergence",
+    "convergence_estimator", "out_of_sample", "calibration_sensitivity", "company_analysis",
+    "environment"})
 _PLAIN_RNG = "NumPy default_rng/PCG64"
 _PARAMETER_SCOPE = "fixed_calibrated_gbm_parameters"
 _PRICE_UNIT = "asset_price_currency"
@@ -429,31 +436,20 @@ def read_report(path):
     section must match exactly.
     """
     report = json.loads(Path(path).read_text(encoding="utf-8"))
-    if report.get("schema_version") == 2:
+    if not isinstance(report, dict) or "schema_version" not in report:
+        raise ValueError("Malformed report: missing top-level schema_version.")
+    schema_version = report["schema_version"]
+    if type(schema_version) is not int or schema_version not in SUPPORTED_SCHEMA_VERSIONS:
+        raise ValueError(f"Unsupported schema_version {schema_version!r}: expected an integer "
+                         f"in {SUPPORTED_SCHEMA_VERSIONS}.")
+    if schema_version == 2:
         return _read_report_v2(report)
-    if report["schema_version"] != 1 or report["model"] != "single_asset_gbm":
+    if report["schema_version"] != 1 or report.get("model") != "single_asset_gbm":
         raise ValueError("Unsupported report schema/model.")
-    snapshot = report["historical_data"]
+    snapshot = _section(report, "historical_data")
     prices_from_snapshot(snapshot)  # Validates the saved snapshot; value unused.
-    config = SimulationConfig(**report["simulation"])
-    historical_config = None
-    if "out_of_sample" in report:
-        saved = report["out_of_sample"]
-        protocol = saved["protocol"]
-        historical_config = {
-            "calibration_observations": protocol["calibration_observations"],
-            "horizon_days": protocol["horizon_days"], "alpha": protocol["alpha"]}
-        for key in ("calibration_mode", "recalibration_frequency"):
-            if key in protocol:
-                historical_config[key] = protocol[key]
-    sensitivity_config = None
-    if "calibration_sensitivity" in report:
-        saved_sensitivity = report["calibration_sensitivity"]
-        sensitivity_config = {
-            "mu_delta": saved_sensitivity["configuration"]["mu_delta"],
-            "sigma_relative_delta": saved_sensitivity["configuration"]["sigma_relative_delta"]}
-        if "scenario_levels" in saved_sensitivity["configuration"]:
-            sensitivity_config["scenario_levels"] = saved_sensitivity["configuration"]["scenario_levels"]
+    config = _saved_simulation_config(report)
+    historical_config, sensitivity_config = _saved_diagnostic_configs(report)
     expected, _ = run_simulation(snapshot, config, historical_config,
                                  sensitivity_config)
     # Risk intervals were added after schema v1 was published; older v1
@@ -477,10 +473,42 @@ def read_report(path):
     return report
 
 
+def _section(mapping, key, where="report"):
+    """Return ``mapping[key]`` as an object or raise ``ValueError``."""
+    value = mapping.get(key) if isinstance(mapping, dict) else None
+    if not isinstance(value, dict):
+        raise ValueError(f"Malformed report: {where}.{key} must be an object.")
+    return value
+
+
+def _require(mapping, keys, where):
+    missing = [key for key in keys if key not in mapping]
+    if missing:
+        raise ValueError(f"Malformed report: {where} is missing {missing}.")
+
+
+_SIMULATION_FIELDS = frozenset(field.name for field in fields(SimulationConfig))
+
+
+def _saved_simulation_config(report):
+    """``SimulationConfig`` from the saved ``simulation`` block (ValueError if malformed)."""
+    saved = _section(report, "simulation")
+    unknown = sorted(set(saved) - _SIMULATION_FIELDS)
+    if unknown:
+        raise ValueError(f"Malformed report: report.simulation has unknown keys {unknown}.")
+    try:
+        return SimulationConfig(**saved)
+    except TypeError as exc:
+        raise ValueError(f"Malformed report: invalid report.simulation ({exc}).") from exc
+
+
 def _saved_diagnostic_configs(report):
     historical_config = None
     if "out_of_sample" in report:
-        protocol = report["out_of_sample"]["protocol"]
+        protocol = _section(_section(report, "out_of_sample"), "protocol",
+                            "report.out_of_sample")
+        _require(protocol, ("calibration_observations", "horizon_days", "alpha"),
+                 "report.out_of_sample.protocol")
         historical_config = {
             "calibration_observations": protocol["calibration_observations"],
             "horizon_days": protocol["horizon_days"], "alpha": protocol["alpha"]}
@@ -489,7 +517,10 @@ def _saved_diagnostic_configs(report):
                 historical_config[key] = protocol[key]
     sensitivity_config = None
     if "calibration_sensitivity" in report:
-        configuration = report["calibration_sensitivity"]["configuration"]
+        configuration = _section(_section(report, "calibration_sensitivity"), "configuration",
+                                 "report.calibration_sensitivity")
+        _require(configuration, ("mu_delta", "sigma_relative_delta"),
+                 "report.calibration_sensitivity.configuration")
         sensitivity_config = {"mu_delta": configuration["mu_delta"],
                               "sigma_relative_delta": configuration["sigma_relative_delta"]}
         if "scenario_levels" in configuration:
@@ -510,13 +541,21 @@ _V2_COMPARED = ("model", "measure", "last_price", "parameters", "model_parameter
 
 
 def _read_report_v2(report):
+    extra = sorted(set(report) - REPORT_V2_TOP_LEVEL_KEYS)
+    if extra:
+        raise ValueError(f"Malformed schema v2 report: unexpected top-level keys {extra}.")
+    for section in ("historical_data", "simulation", "sampling"):
+        if not isinstance(report.get(section), dict):
+            raise ValueError(f"Malformed schema v2 report: missing or non-object {section!r}.")
+    if "variance_reduction" not in report["sampling"]:
+        raise ValueError("Malformed schema v2 report: sampling lacks 'variance_reduction'.")
     if report.get("model") not in REPORT_MODELS_V2:
         raise ValueError("Unsupported report schema/model.")
     if report["model"] not in REPLAYABLE_MODELS_V2:
         raise ValueError(f"Offline replay of model {report['model']!r} is not supported yet.")
     snapshot = report["historical_data"]
     prices_from_snapshot(snapshot)
-    config = SimulationConfig(**report["simulation"])
+    config = _saved_simulation_config(report)
     sampling = _saved_sampling(report)
     historical_config, sensitivity_config = _saved_diagnostic_configs(report)
     expected, _ = run_simulation(snapshot, config, historical_config, sensitivity_config,
@@ -537,10 +576,21 @@ def read_replay_settings(path):
     sampling = _saved_sampling(report) if report["schema_version"] == 2 else None
     return {"schema_version": report["schema_version"],
             "snapshot": report["historical_data"],
-            "config": SimulationConfig(**report["simulation"]), "sampling": sampling}
+            "config": _saved_simulation_config(report), "sampling": sampling}
 
 
 def read_replay(path):
+    """Return ``(snapshot, config)`` of a v1 or plain-sampling v2 report.
+
+    A v2 report with variance reduction cannot be reproduced from these two
+    values alone (``run_simulation`` would silently draw i.i.d. paths), so it
+    is refused; use ``read_replay_settings``, which also returns ``sampling``.
+    """
     report = read_report(path)
+    if (report["schema_version"] == 2
+            and report["sampling"]["variance_reduction"] != "none"):
+        raise ValueError(
+            "read_replay drops sampling; this schema v2 report uses variance_reduction="
+            f"{report['sampling']['variance_reduction']!r}. Use read_replay_settings instead.")
     snapshot = report["historical_data"]
-    return snapshot, SimulationConfig(**report["simulation"])
+    return snapshot, _saved_simulation_config(report)
