@@ -125,3 +125,96 @@ def test_scale_invariance_for_tiny_and_huge_returns():
         scaled = gbm_diagnostics(x * scale)["tests"]
         for a, b in zip(base, scaled):
             assert b["pvalue"] == pytest.approx(a["pvalue"], rel=1e-7, abs=1e-12)
+
+
+# --- Regressions for the independent review of E7.1 (P2-1, P3-1..P3-7) ---
+
+
+def test_anderson_darling_beyond_table_reports_upper_bound():
+    from validation.diagnostics import _anderson_darling_pvalue
+    # A* < 10: closed form unchanged.
+    p, note = _anderson_darling_pvalue(9.99)
+    assert note is None
+    assert p == pytest.approx(math.exp(1.2937 - 5.709 * 9.99 + 0.0186 * 9.99**2))
+    # A* >= 10: nortest::ad.test bound 3.7e-24, not the extrapolated exponent.
+    for a_star in (10.0, 20.0, 153.0, 1e4):
+        p, note = _anderson_darling_pvalue(a_star)
+        assert p == 3.7e-24 and "3.7e-24" in note
+    ad = gbm_diagnostics(stats.t.rvs(4, size=2500, random_state=3))["normality"]["anderson_darling"]
+    assert ad["modified_statistic"] >= 10
+    assert ad["pvalue"] == 3.7e-24 and ad["pvalue_bound"] == "upper" and ad["note"]
+    small = gbm_diagnostics(_normal_returns())["normality"]["anderson_darling"]
+    assert "pvalue_bound" not in small and "note" not in small
+
+
+def test_near_constant_returns_rejected():
+    rng = np.random.default_rng(1)
+    x = 1.0 + rng.integers(-2, 3, size=300) * np.finfo(float).eps
+    with pytest.raises(ValueError, match="constant"):
+        gbm_diagnostics(x)
+
+
+@pytest.mark.parametrize("x, kwargs", [
+    # +-0.01 with 1-ulp magnitude jitter (true LB(r^2,20) p ~ 0.98).
+    (np.where(np.arange(300) % 2 == 0, 1, -1)
+     * (0.01 + np.random.default_rng(1).integers(0, 2, size=300) * np.spacing(0.01)), {}),
+    # Alternating around a non-zero mean: eps^2 constant up to rounding.
+    (0.001 + 0.002 * np.tile([1.0, -1.0], 125), {"arch_lags": 1}),
+])
+def test_squares_constant_up_to_rounding_are_undefined(x, kwargs):
+    result = gbm_diagnostics(x, holm=True, **kwargs)
+    rows = result["autocorrelation"]["ljung_box_squared"] + [result["heteroskedasticity"]["arch_lm"]]
+    for row in rows:
+        assert row["statistic"] is None and row["pvalue"] is None and row["reject"] is None
+        assert row["note"]
+    assert result["multiple_testing"]["m"] == 11 - 4
+    json.dumps(result, allow_nan=False)
+
+
+def test_docstring_and_warning_wording():
+    from validation import diagnostics
+    assert "can exceed alpha" in gbm_diagnostics(_normal_returns())["multiple_testing"]["warning"]
+    assert "liberal" not in gbm_diagnostics.__doc__
+    assert "conservative in small n" in gbm_diagnostics.__doc__
+    assert "Validated against" not in diagnostics.__doc__
+
+
+def test_lags_accept_ndarray_and_iterables():
+    x = _normal_returns()
+    base = gbm_diagnostics(x, lags=(5, 10))["tests"]
+    for lags in (np.array([5, 10]), np.array([5, 10], dtype=np.int32), [np.int64(5), 10],
+                 (h for h in (5, 10))):
+        assert gbm_diagnostics(x, lags=lags)["tests"] == base
+    for bad in (np.array([5.0, 10.0]), np.array([True]), np.array([[5, 10]]),
+                np.array(5), "5", b"5", 5):
+        with pytest.raises(ValueError):
+            gbm_diagnostics(x, lags=bad)
+
+
+def test_extreme_finite_returns_no_warning():
+    rng = np.random.default_rng(77)
+    x = np.r_[1.7e308, -1.7e308, rng.normal(size=50)]
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        extreme = gbm_diagnostics(x)["tests"]
+    assert extreme == gbm_diagnostics(x / 1e300)["tests"]
+
+
+def test_arch_memory_budget_checked_before_allocation():
+    from validation.diagnostics import MAX_WORKING_BYTES
+    x = _normal_returns(n=100_000)
+    q = 40_000
+    assert 2 * 8 * (x.size - q) * (q + 1) > MAX_WORKING_BYTES
+    with pytest.raises(ValueError, match="MAX_WORKING_BYTES"):
+        gbm_diagnostics(x, lags=(5,), arch_lags=q)
+
+
+def test_ljung_box_squared_uses_demeaned_squares():
+    x = _normal_returns(n=200, seed=3) + 0.01  # mean far from zero
+    row = gbm_diagnostics(x, lags=(4,))["autocorrelation"]["ljung_box_squared"][0]
+    e2 = (x - x.mean()) ** 2
+    d = e2 - e2.mean()
+    rho = [np.dot(d[k:], d[:-k]) / np.dot(d, d) for k in range(1, 5)]
+    q = 200 * 202 * sum(r**2 / (200 - k) for k, r in enumerate(rho, 1))
+    assert row["statistic"] == pytest.approx(q, rel=1e-9)

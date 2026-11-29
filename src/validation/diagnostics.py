@@ -14,7 +14,9 @@ calibration uncertainty (sampling distribution of fitted mu and sigma).
 A non-rejection is not evidence that GBM is correct, and several p-values from
 the same data are not corrected for multiple testing unless ``holm=True``.
 
-Validated against SciPy 1.18.1 and NumPy 2.5.3. Units: the input is a
+Implemented and checked with SciPy 1.18.1 and NumPy 2.5.3 (the Jarque-Bera
+statistic and p-value and the Anderson-Darling A^2 were compared with
+SciPy/manual references; the other tests with manual formulas). Units: the input is a
 dimensionless daily log return; every statistic is invariant to rescaling of
 the data, which is used internally (division by max|r|) to keep r^4 finite.
 No RNG, simulation, network access or persistence is used in this module.
@@ -22,14 +24,28 @@ No RNG, simulation, network access or persistence is used in this module.
 
 import inspect
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from numbers import Integral, Real
 from typing import Any
 
 import numpy as np
 from scipy import stats
 
+from simulation.base import BaseStochasticSimulator
+
 MIN_OBSERVATIONS = 8
+
+# Memory budget for the ARCH-LM auxiliary regression, shared with the
+# simulators (256 MiB). The design matrix (n - q) x (q + 1) float64 plus the
+# copy LAPACK's least squares makes are estimated before allocation.
+MAX_WORKING_BYTES = BaseStochasticSimulator.MAX_WORKING_BYTES
+
+# A scaled series (max|y| = 1) whose spread is at most this many float64 ulps
+# of max|y| is treated as constant. Rounding of the scaling, squaring and the
+# centring y - mean(y) (pairwise summation: error of order log2(n) ulps, i.e.
+# < 64 for any n below 2^64) produces spreads of a few ulps; variation of
+# that size carries no information, and its autocorrelation is an artefact.
+_DEGENERATE_ULPS = 64
 
 _REF_JB = ("Jarque & Bera (1980), Economics Letters 6(3):255-259, "
            "doi:10.1016/0165-1765(80)90024-5; Jarque & Bera (1987), International "
@@ -47,9 +63,11 @@ _REF_MOM = ("Joanes & Gill (1998), Journal of the Royal Statistical Society D "
 _REF_HOLM = ("Holm (1979), Scandinavian Journal of Statistics 6(2):65-70, "
              "doi:10.2307/4615733")
 
-# Above this A*, the D'Agostino & Stephens exponent 1.2937-5.709A+0.0186A^2
-# reaches its minimum (A = 5.709/0.0372 ~ 153.5) and grows again.
-_AD_FORMULA_MAX = 153.0
+# The D'Agostino & Stephens (1986) table behind the closed form ends at
+# A* = 10; beyond it the p-value is reported as the upper bound 3.7e-24, the
+# same convention as R's nortest::ad.test.
+_AD_TABLE_MAX = 10.0
+_AD_PVALUE_BOUND = 3.7e-24
 
 _ANDERSON_ACCEPTS_METHOD = "method" in inspect.signature(stats.anderson).parameters
 
@@ -74,10 +92,19 @@ def _as_returns(returns: Any) -> np.ndarray:
     n = x.size
     if n < MIN_OBSERVATIONS:
         raise ValueError(f"at least {MIN_OBSERVATIONS} returns are required, got {n}")
-    if np.ptp(x) == 0:
-        raise ValueError("returns are constant (zero sample variance); "
-                         "the normality and dependence tests are undefined")
-    return x
+    # Scale invariance: dividing by max|r| keeps r^2 and r^4 within [0, 1],
+    # avoids overflow/underflow and makes the spread check below safe.
+    scale = float(np.max(np.abs(x)))
+    if scale == 0 or _is_constant(x / scale):
+        raise ValueError("returns are constant up to rounding (zero sample "
+                         "variance); the normality and dependence tests are undefined")
+    return x / scale
+
+
+def _is_constant(y: np.ndarray) -> bool:
+    """True if ptp(y) <= _DEGENERATE_ULPS * eps * max|y| (y must be finite)."""
+    top = float(np.max(np.abs(y)))
+    return top == 0 or float(np.ptp(y)) <= _DEGENERATE_ULPS * np.finfo(np.float64).eps * top
 
 
 def _positive_int(name: str, value: Any) -> int:
@@ -115,10 +142,15 @@ def _result(test: str, statistic: float | None, pvalue: float | None,
 
 
 def _anderson_darling_pvalue(a_star: float) -> tuple[float, str | None]:
-    """D'Agostino & Stephens (1986, Table 4.9) p-value, case 3 (mean, var fitted)."""
-    if a_star >= _AD_FORMULA_MAX:
-        return 0.0, ("A* >= 153 is below the formula range (the approximation "
-                     "grows again there); p-value reported as 0.0")
+    """D'Agostino & Stephens (1986, Table 4.9) p-value, case 3 (mean, var fitted).
+
+    For A* >= 10 (outside the tabulated range) returns the upper bound 3.7e-24
+    with a note, as nortest::ad.test does.
+    """
+    if a_star >= _AD_TABLE_MAX:
+        return _AD_PVALUE_BOUND, ("A* >= 10 is outside the tabulated range of the "
+                                  "D'Agostino & Stephens formula; the true p-value "
+                                  "is <= 3.7e-24 and that bound is reported")
     if a_star >= 0.6:
         p = math.exp(1.2937 - 5.709 * a_star + 0.0186 * a_star ** 2)
     elif a_star >= 0.34:
@@ -147,6 +179,7 @@ def _anderson_darling(x: np.ndarray, alpha: float) -> dict[str, Any]:
                          "A* = A^2*(1 + 0.75/n + 2.25/n^2), clipped to [0, 1]",
     }
     if note is not None:
+        extra["pvalue_bound"] = "upper"
         extra["note"] = note
     return _result("anderson_darling", a2, pvalue, None,
                    "the returns are an i.i.d. sample from a normal law with "
@@ -180,10 +213,10 @@ def _arch_lm(eps2: np.ndarray, q: int, alpha: float) -> dict[str, Any]:
             "auxiliary regression of eps^2_t are all zero")
     n = eps2.size
     y = eps2[q:]
-    note = ("squared demeaned returns are constant over the regression sample; "
-            "R^2 and the ARCH-LM statistic are undefined and excluded from the "
-            "multiple-testing count")
-    if np.ptp(y) == 0:
+    note = ("squared demeaned returns are constant (up to rounding) over the "
+            "regression sample; R^2 and the ARCH-LM statistic are undefined and "
+            "excluded from the multiple-testing count")
+    if _is_constant(y):
         return _result("arch_lm", None, None, q, null, alpha, _REF_ARCH, lags=q,
                        note=note)
     design = np.column_stack([np.ones(n - q)] + [eps2[q - j:n - j] for j in range(1, q + 1)])
@@ -257,7 +290,7 @@ def holm_adjust(pvalues: Sequence[float]) -> list[float]:
     return adjusted
 
 
-def gbm_diagnostics(returns: Any, *, lags: Sequence[int] = (5, 10, 20),
+def gbm_diagnostics(returns: Any, *, lags: Iterable[int] = (5, 10, 20),
                     arch_lags: int = 5, alpha: float = 0.05,
                     holm: bool = False) -> dict[str, Any]:
     """Test whether daily log returns are consistent with i.i.d. normal GBM.
@@ -270,30 +303,46 @@ def gbm_diagnostics(returns: Any, *, lags: Sequence[int] = (5, 10, 20),
     when undefined) and ``reference``. Tests (validated with SciPy 1.18.1):
 
     * Jarque-Bera (1980/1987): JB = n/6*(g1^2 + g2^2/4) ~ chi2(2) under H0 of
-      normality; ``scipy.stats.jarque_bera``. Asymptotic; liberal in small n.
+      normality; ``scipy.stats.jarque_bera``. Asymptotic chi-square(2);
+      conservative in small n (under H0 it rejects less often than alpha:
+      Monte Carlo size checks gave 0.031-0.035 at alpha = 0.05, n = 30).
     * Anderson-Darling (1952) with mean and variance estimated (Stephens 1974):
       A^2 from ``scipy.stats.anderson`` (z = (x - mean)/s, ddof=1),
       A* = A^2*(1 + 0.75/n + 2.25/n^2), p-value from the closed form of
-      D'Agostino & Stephens (1986, Table 4.9), clipped to [0, 1]; for
-      A* >= 153 the formula is out of range and pvalue 0.0 carries a ``note``.
+      D'Agostino & Stephens (1986, Table 4.9), clipped to [0, 1]. For
+      A* >= 10 (outside the tabulated range) ``pvalue`` is the upper bound
+      3.7e-24 (nortest::ad.test convention) with ``pvalue_bound = "upper"``
+      and a ``note``: the true p-value is <= 3.7e-24. For A* < 10 there is no
+      ``pvalue_bound`` field.
     * Ljung-Box (1978) on r for each h in ``lags``:
       rho_k = sum (x_t - xbar)(x_{t-k} - xbar) / sum (x_t - xbar)^2,
       Q = n(n+2) sum_{k=1..h} rho_k^2/(n-k) ~ chi2(h); H0: rho_1..rho_h = 0.
-    * McLeod-Li (1983): the same Q on r^2, df = h; H0: no autocorrelation of
-      squared returns (no volatility clustering).
+    * McLeod-Li (1983): the same Q on squared residuals eps^2 with
+      eps = r - mean(r) (constant-mean model; the same eps^2 as ARCH-LM),
+      df = h; H0: no autocorrelation of squared returns (no volatility
+      clustering). Memory O(n + h): autocorrelations are dot products of
+      views, O(n*h) time, no lag matrix.
     * ARCH-LM (Engle 1982): eps = r - mean(r); OLS of eps^2_t on
       [1, eps^2_{t-1}, ..., eps^2_{t-q}] for t = q+1..n (``numpy.linalg.lstsq``),
       LM = (n - q)*R^2 ~ chi2(q) with q = ``arch_lags``; H0: no ARCH effects.
+      The estimated working memory 2*8*(n - q)*(q + 1) bytes (design matrix
+      and the least-squares copy) must not exceed ``MAX_WORKING_BYTES``
+      (256 MiB, shared with ``simulation.base``); otherwise ValueError.
     * Skewness g1 = m3/m2^1.5 and excess kurtosis g2 = m4/m2^2 - 3 (bias=True,
       as in JB) with exact SE under normality (Joanes & Gill 1998):
       Var g1 = 6(n-2)/((n+1)(n+3)), Var g2 = 24n(n-2)(n-3)/((n+1)^2(n+3)(n+5)),
       E g2 = -6/(n+1); also ``se_asymptotic`` sqrt(6/n), sqrt(24/n) and the
       two-sided normal p-value of z = g1/SE, z = (g2 - E g2)/SE.
 
+    ``lags`` is any non-string iterable of integers, including a 1D integer
+    ndarray (bool and float entries rejected).
+
     Degenerate cases raise ValueError: constant returns, n < 8, a lag that is
     <= 0, >= n, duplicated, non-integer or bool, empty ``lags``, ``arch_lags``
-    with n - q <= q + 1, or alpha outside (0, 1). If r^2 (or eps^2 over the
-    regression sample) is constant while r is not, e.g. alternating +-c, the
+    with n - q <= q + 1 or above the memory budget, or alpha outside (0, 1).
+    "Constant" means a spread ptp <= 64 ulps of max|y| after scaling (rounding
+    noise only). If eps^2 (overall, or over the ARCH regression sample) is constant
+    while r is not, e.g. alternating m + c, m - c, the
     Ljung-Box on r^2 (or ARCH-LM) is undefined: statistic, pvalue and reject
     are None with a ``note``, and it is excluded from ``m`` and from Holm. A
     non-finite auxiliary R^2 is handled the same way.
@@ -308,11 +357,21 @@ def gbm_diagnostics(returns: Any, *, lags: Sequence[int] = (5, 10, 20),
         raise ValueError("holm must be a bool")
     x = _as_returns(returns)
     n = x.size
-    if isinstance(lags, (str, bytes)) or not isinstance(lags, Sequence):
-        raise ValueError("lags must be a non-empty sequence of positive integers")
-    lag_list = [_positive_int("lag", h) for h in lags]
+    lags_error = "lags must be a non-empty iterable of positive integers"
+    if isinstance(lags, (str, bytes)):
+        raise ValueError(lags_error)
+    if isinstance(lags, np.ndarray):
+        if lags.ndim != 1:
+            raise ValueError(f"{lags_error}; got an array of shape {lags.shape}")
+        items = lags.tolist()  # NumPy scalars -> int, float or bool
+    else:
+        try:
+            items = list(lags)
+        except TypeError as exc:
+            raise ValueError(lags_error) from exc
+    lag_list = [_positive_int("lag", h) for h in items]
     if not lag_list:
-        raise ValueError("lags must be a non-empty sequence of positive integers")
+        raise ValueError(lags_error)
     if len(set(lag_list)) != len(lag_list):
         raise ValueError(f"lags must not contain duplicates, got {lag_list}")
     if max(lag_list) >= n:
@@ -321,12 +380,21 @@ def gbm_diagnostics(returns: Any, *, lags: Sequence[int] = (5, 10, 20),
     if n - q <= q + 1:
         raise ValueError(f"arch_lags = {q} needs n - q > q + 1 regression "
                          f"observations; n = {n}")
+    arch_bytes = 2 * 8 * (n - q) * (q + 1)
+    if arch_bytes > MAX_WORKING_BYTES:
+        raise ValueError(f"arch_lags = {q} with n = {n} needs about {arch_bytes} "
+                         f"bytes for the ARCH-LM regression (memory limit "
+                         f"MAX_WORKING_BYTES = {MAX_WORKING_BYTES}); use fewer lags")
+    # x is already divided by max|r| (see _as_returns).
 
-    # Scale invariance: dividing by max|r| keeps r^2 and r^4 within [0, 1]
-    # and avoids overflow/underflow for huge or tiny returns.
-    x = x / np.max(np.abs(x))
-
-    jb = stats.jarque_bera(x)
+    # SciPy's moment helpers divide max|x - mean| by |mean| only to decide
+    # whether to warn about cancellation; with a subnormal mean (e.g. +-1 plus
+    # tiny values after scaling) that ratio overflows to inf, which means "no
+    # precision loss". Silencing the overflow flag there does not change any
+    # returned value; nothing else in these calls can overflow since |x| <= 1.
+    with np.errstate(over="ignore"):
+        jb = stats.jarque_bera(x)
+        moments = _moments(x, alpha)
     jb_result = _result("jarque_bera", _finite("Jarque-Bera statistic", jb.statistic),
                         float(jb.pvalue), 2,
                         "the returns are normal (skewness 0 and excess kurtosis 0)",
@@ -335,18 +403,17 @@ def gbm_diagnostics(returns: Any, *, lags: Sequence[int] = (5, 10, 20),
 
     lb_r = _ljung_box(x, lag_list, alpha, "ljung_box_returns",
                       "no autocorrelation of returns up to the lag", _REF_LB, None)
-    squared = x * x
+    eps = x - x.mean()
+    eps2 = eps * eps
     sq_note = None
-    if np.ptp(squared) == 0:
-        sq_note = ("squared returns are constant (e.g. alternating +-c); the "
-                   "Ljung-Box statistic on r^2 is undefined and excluded from "
-                   "the multiple-testing count")
-    lb_r2 = _ljung_box(squared, lag_list, alpha, "ljung_box_squared",
+    if _is_constant(eps2):
+        sq_note = ("squared demeaned returns are constant up to rounding (e.g. "
+                   "alternating +-c); the Ljung-Box statistic on eps^2 is "
+                   "undefined and excluded from the multiple-testing count")
+    lb_r2 = _ljung_box(eps2, lag_list, alpha, "ljung_box_squared",
                        "no autocorrelation of squared returns up to the lag "
                        "(no volatility clustering)", _REF_ML, sq_note)
-    eps = x - x.mean()
-    arch = _arch_lm(eps * eps, q, alpha)
-    moments = _moments(x, alpha)
+    arch = _arch_lm(eps2, q, alpha)
 
     flat: list[tuple[str, dict[str, Any]]] = [
         ("jarque_bera", jb_result),
@@ -363,7 +430,7 @@ def gbm_diagnostics(returns: Any, *, lags: Sequence[int] = (5, 10, 20),
         "corrected": False,
         "warning": (f"{m} p-values are reported without multiple-testing "
                     "correction; even if the null holds for every test, the "
-                    "probability of at least one false positive exceeds alpha "
+                    "probability of at least one false positive can exceed alpha "
                     f"= {alpha}."),
         "m": m,
     }
@@ -383,6 +450,7 @@ def gbm_diagnostics(returns: Any, *, lags: Sequence[int] = (5, 10, 20),
             "Under constant-parameter GBM, daily log returns are i.i.d. normal; these tests assess that law (model error).",
             "They do not measure Monte Carlo error or calibration uncertainty of mu and sigma.",
             "Chi-square and normal p-values are asymptotic; Anderson-Darling uses the D'Agostino & Stephens (1986) closed-form approximation.",
+            "Ljung-Box on squares and ARCH-LM both use eps^2 = (r - mean r)^2.",
             "Ljung-Box on r^2 and ARCH-LM use df = h and df = q (no fitted ARMA parameters are subtracted).",
             "Statistics are invariant to rescaling; data are divided by max|r| internally.",
             "Non-rejection does not prove GBM adequacy; p-values are uncorrected unless Holm is requested.",
