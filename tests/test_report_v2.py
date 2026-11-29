@@ -509,3 +509,53 @@ def test_schema_confidence_levels_exclude_one(saved_v1):
     report, _ = _v2(saved_v1, "none")
     report["results"]["risk_intervals"]["level"] = 1.0
     assert validate(report, SCHEMA) != []
+
+
+# --- Residual P3 of the E9 re-review: malformed saved settings -> ValueError ---
+
+def _write(tmp_path, report, name="malformed.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps(report), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_unknown_simulation_key_is_value_error(saved_v1, tmp_path, version):
+    report = deepcopy(saved_v1) if version == 1 else _v2(saved_v1, "none")[0]
+    report["simulation"]["foo"] = 1
+    with pytest.raises(ValueError, match="simulation has unknown keys"):
+        read_report(_write(tmp_path, report))
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_wrongly_typed_simulation_value_is_value_error(saved_v1, tmp_path, version):
+    report = deepcopy(saved_v1) if version == 1 else _v2(saved_v1, "none")[0]
+    report["simulation"]["horizon"] = "half"
+    with pytest.raises(ValueError):
+        read_report(_write(tmp_path, report))
+
+
+@pytest.mark.parametrize("damage", ["no_protocol", "protocol_not_object", "protocol_missing_alpha",
+                                    "no_configuration", "configuration_missing_mu_delta"])
+def test_malformed_diagnostic_blocks_are_value_errors(saved_v1, tmp_path, damage):
+    report = deepcopy(saved_v1)
+    if damage == "no_protocol":
+        report["out_of_sample"] = {}
+    elif damage == "protocol_not_object":
+        report["out_of_sample"]["protocol"] = [1]
+    elif damage == "protocol_missing_alpha":
+        del report["out_of_sample"]["protocol"]["alpha"]
+    elif damage == "no_configuration":
+        del report["calibration_sensitivity"]["configuration"]
+    else:
+        del report["calibration_sensitivity"]["configuration"]["mu_delta"]
+    with pytest.raises(ValueError, match="Malformed report"):
+        read_report(_write(tmp_path, report))
+
+
+def test_v1_missing_model_or_snapshot_is_value_error(saved_v1, tmp_path):
+    for key in ("model", "historical_data", "simulation"):
+        report = deepcopy(saved_v1)
+        del report[key]
+        with pytest.raises(ValueError):
+            read_report(_write(tmp_path, report, f"no_{key}.json"))

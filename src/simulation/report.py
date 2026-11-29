@@ -1,6 +1,6 @@
 """JSON simulation records with historical snapshots for offline replay."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from hashlib import sha256
 from importlib.metadata import version
 import json
@@ -444,29 +444,12 @@ def read_report(path):
                          f"in {SUPPORTED_SCHEMA_VERSIONS}.")
     if schema_version == 2:
         return _read_report_v2(report)
-    if report["schema_version"] != 1 or report["model"] != "single_asset_gbm":
+    if report["schema_version"] != 1 or report.get("model") != "single_asset_gbm":
         raise ValueError("Unsupported report schema/model.")
-    snapshot = report["historical_data"]
+    snapshot = _section(report, "historical_data")
     prices_from_snapshot(snapshot)  # Validates the saved snapshot; value unused.
-    config = SimulationConfig(**report["simulation"])
-    historical_config = None
-    if "out_of_sample" in report:
-        saved = report["out_of_sample"]
-        protocol = saved["protocol"]
-        historical_config = {
-            "calibration_observations": protocol["calibration_observations"],
-            "horizon_days": protocol["horizon_days"], "alpha": protocol["alpha"]}
-        for key in ("calibration_mode", "recalibration_frequency"):
-            if key in protocol:
-                historical_config[key] = protocol[key]
-    sensitivity_config = None
-    if "calibration_sensitivity" in report:
-        saved_sensitivity = report["calibration_sensitivity"]
-        sensitivity_config = {
-            "mu_delta": saved_sensitivity["configuration"]["mu_delta"],
-            "sigma_relative_delta": saved_sensitivity["configuration"]["sigma_relative_delta"]}
-        if "scenario_levels" in saved_sensitivity["configuration"]:
-            sensitivity_config["scenario_levels"] = saved_sensitivity["configuration"]["scenario_levels"]
+    config = _saved_simulation_config(report)
+    historical_config, sensitivity_config = _saved_diagnostic_configs(report)
     expected, _ = run_simulation(snapshot, config, historical_config,
                                  sensitivity_config)
     # Risk intervals were added after schema v1 was published; older v1
@@ -490,10 +473,42 @@ def read_report(path):
     return report
 
 
+def _section(mapping, key, where="report"):
+    """Return ``mapping[key]`` as an object or raise ``ValueError``."""
+    value = mapping.get(key) if isinstance(mapping, dict) else None
+    if not isinstance(value, dict):
+        raise ValueError(f"Malformed report: {where}.{key} must be an object.")
+    return value
+
+
+def _require(mapping, keys, where):
+    missing = [key for key in keys if key not in mapping]
+    if missing:
+        raise ValueError(f"Malformed report: {where} is missing {missing}.")
+
+
+_SIMULATION_FIELDS = frozenset(field.name for field in fields(SimulationConfig))
+
+
+def _saved_simulation_config(report):
+    """``SimulationConfig`` from the saved ``simulation`` block (ValueError if malformed)."""
+    saved = _section(report, "simulation")
+    unknown = sorted(set(saved) - _SIMULATION_FIELDS)
+    if unknown:
+        raise ValueError(f"Malformed report: report.simulation has unknown keys {unknown}.")
+    try:
+        return SimulationConfig(**saved)
+    except TypeError as exc:
+        raise ValueError(f"Malformed report: invalid report.simulation ({exc}).") from exc
+
+
 def _saved_diagnostic_configs(report):
     historical_config = None
     if "out_of_sample" in report:
-        protocol = report["out_of_sample"]["protocol"]
+        protocol = _section(_section(report, "out_of_sample"), "protocol",
+                            "report.out_of_sample")
+        _require(protocol, ("calibration_observations", "horizon_days", "alpha"),
+                 "report.out_of_sample.protocol")
         historical_config = {
             "calibration_observations": protocol["calibration_observations"],
             "horizon_days": protocol["horizon_days"], "alpha": protocol["alpha"]}
@@ -502,7 +517,10 @@ def _saved_diagnostic_configs(report):
                 historical_config[key] = protocol[key]
     sensitivity_config = None
     if "calibration_sensitivity" in report:
-        configuration = report["calibration_sensitivity"]["configuration"]
+        configuration = _section(_section(report, "calibration_sensitivity"), "configuration",
+                                 "report.calibration_sensitivity")
+        _require(configuration, ("mu_delta", "sigma_relative_delta"),
+                 "report.calibration_sensitivity.configuration")
         sensitivity_config = {"mu_delta": configuration["mu_delta"],
                               "sigma_relative_delta": configuration["sigma_relative_delta"]}
         if "scenario_levels" in configuration:
@@ -537,7 +555,7 @@ def _read_report_v2(report):
         raise ValueError(f"Offline replay of model {report['model']!r} is not supported yet.")
     snapshot = report["historical_data"]
     prices_from_snapshot(snapshot)
-    config = SimulationConfig(**report["simulation"])
+    config = _saved_simulation_config(report)
     sampling = _saved_sampling(report)
     historical_config, sensitivity_config = _saved_diagnostic_configs(report)
     expected, _ = run_simulation(snapshot, config, historical_config, sensitivity_config,
@@ -558,7 +576,7 @@ def read_replay_settings(path):
     sampling = _saved_sampling(report) if report["schema_version"] == 2 else None
     return {"schema_version": report["schema_version"],
             "snapshot": report["historical_data"],
-            "config": SimulationConfig(**report["simulation"]), "sampling": sampling}
+            "config": _saved_simulation_config(report), "sampling": sampling}
 
 
 def read_replay(path):
@@ -575,4 +593,4 @@ def read_replay(path):
             "read_replay drops sampling; this schema v2 report uses variance_reduction="
             f"{report['sampling']['variance_reduction']!r}. Use read_replay_settings instead.")
     snapshot = report["historical_data"]
-    return snapshot, SimulationConfig(**report["simulation"])
+    return snapshot, _saved_simulation_config(report)

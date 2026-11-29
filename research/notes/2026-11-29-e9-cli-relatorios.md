@@ -103,8 +103,14 @@ dois especialistas ativos ao mesmo tempo:
   - E4: E4.3/E4.4 com P2 pendentes.
   - E7 e E8: em outras sessões.
 - **P3 abertos:**
-  - `simulation` com chave extra gera `TypeError`, e `out_of_sample` sem
-    `protocol` gera `KeyError` (também na v1).
   - `historical_data.ticker` não é comparado no replay (herdado).
+  - Os testes de blocos de diagnóstico malformados cobrem só a v1. A v2 usa o
+    mesmo helper, mas não tem caso explícito (lacuna de teste).
+- **P3 fechados depois da entrega (`8edb8c9`, revisão aprovada):**
+  - `simulation` com chave extra ou tipo errado, e `out_of_sample` ou
+    `calibration_sensitivity` sem `protocol`/`configuration`, levantavam
+    `TypeError`/`KeyError` (v1 e v2). Agora levantam `ValueError`.
+  - 10 testes de regressão: falham sem a correção e passam com ela.
+  - Suíte rápida: 3193 passed, 1 skipped, 45 deselected.
 - **Obsidian:** vault não acessível nesta sessão de nuvem; este arquivo é o
   rascunho do registro.
