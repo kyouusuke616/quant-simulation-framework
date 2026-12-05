@@ -26,7 +26,15 @@ components (``n > n_max``, variance ``sigma^2*dt + n*delta^2``) can dominate
 the kept ones, so the truncated log-density of an extreme outlier can be far
 below the full mixture's. Example: ``merton_daily_loglik((0.05, 0.15, 2.0,
 -0.05, 0.02), [3.0, 0.0])`` is -1215.01 with the default ``n_max = 16`` and
--1050.58 with ``n_max = 60`` (unchanged at 100). This is a documented
+-1050.58 with ``n_max = 60`` (unchanged at 100). How far out "extreme"
+starts depends strongly on the parameters: with ``lambda <= 10`` and
+``delta >= 0.04`` daily log-returns up to |x| ~ 1.5-2 are unaffected, but in
+the "high lambda, small delta" regime the optimizer can visit the error
+appears much sooner (E4 final review, 2026-12-05: per-observation loglik
+difference vs ``n_max = 300`` of 0.17 at |x| = 0.2 and 8.1 at |x| = 0.3 for
+``sigma = 0.1, lambda = 200, delta = 0.005``; 2.6 at |x| = 1.0 for
+``lambda = 252, delta = 1e-4``), so a single -20% to -30% day can distort
+the fit there. This is a documented
 limitation of the fixed truncation, not corrected here; pass a larger
 ``n_max`` to :func:`merton_daily_loglik` to check such data.
 

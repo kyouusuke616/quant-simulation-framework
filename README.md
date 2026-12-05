@@ -1031,6 +1031,7 @@ implemented yet; see `docs/plano-expansao.md`.
 - [ ] CLI subcommands (`simulate|price|risk|calibrate|diagnose|replay`) and `--config run.toml`
 - [ ] Monte Carlo European pricing compared with Black-Scholes
 - [x] Correlated multi-asset simulation: exact correlated GBM, buy-and-hold portfolio value, multi-asset calibration and CVaR contributions (`src/simulation/multi_asset.py`, `src/calibration/multi_asset.py`, `src/risk/decomposition.py`; library only, not yet in the CLI/report)
+- [x] Jump-diffusion models: exact Merton and Kou simulators with analytical moments/mixture law, Merton jump MLE with identifiability warnings, and the Merton (1976) series price under Q (`src/simulation/jump_diffusion.py`, `src/validation/jump_theory.py`, `src/calibration/jumps.py`, `src/pricing/merton.py`; library only, not yet in the CLI/report)
 
 ---
 
