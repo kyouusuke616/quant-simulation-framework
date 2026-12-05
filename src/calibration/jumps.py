@@ -365,9 +365,12 @@ _HESS_REL_STEP = 1e-4                                  # ~ eps**(1/4)
 # |corr(sigma, lambda)| >= 0.86, but 3 of the lambda = 100 fits fired only
 # through SE/lambda (1.87..2.28) with |corr| = 0.49..0.73.
 # SE/lambda >= 0.5 means the Wald 95% interval for lambda reaches ~0.
-# Known false positive (re-review P3-b, open): with few large jumps (e.g.
-# lambda = 1, m_J = -0.1, delta = 0.1, N = 1260) SE/lambda >= 0.5 alone fires
-# with |corr| <= 0.26 although sigma is well estimated.
+# Few large jumps (e.g. lambda = 1, m_J = -0.1, delta = 0.1, N = 1260) also
+# fire through SE/lambda >= 0.5 alone, with |corr| <= 0.26 and sigma well
+# estimated. The trigger is unchanged (re-review P3-b); only the wording
+# depends on the reason: |corr| >= 0.8 or an unavailable covariance gives
+# "poorly separated", SE/lambda alone gives "jump intensity is poorly
+# determined", which does not assert that sigma is biased.
 _ID_REL_SE_MAX = 0.5
 _ID_CORR_MAX = 0.8
 
@@ -422,9 +425,19 @@ def fit_merton_jumps_returns(returns: Any, *, n_starts: int = 8, seed: int | Non
       definite). It targets the "lambda high, delta small" regime, where the
       mixture is close to a normal, the point estimate of ``lambda`` can sit
       far below the truth without tripping the fixed checks, and ``sigma`` is
-      biased upward. When it fires, the reported ``std_errors`` (of all
-      parameters, not only ``lambda``) are NOT reliable: the quadratic
-      approximation of the likelihood fails and the bias can be several SE;
+      biased upward. At most one such warning is emitted; its text depends on
+      the reason. With ``|corr| >= 0.8`` or no covariance it starts with
+      "jumps and diffusion are poorly separated" and states that the reported
+      ``std_errors`` (of all parameters, not only ``lambda``) are NOT
+      reliable: the quadratic approximation of the likelihood fails and the
+      bias can be several SE. When only ``SE(lambda)/lambda >= 0.5`` fires it
+      starts with "jump intensity is poorly determined": ``lambda`` may be far
+      from the truth, either because the sample holds few jumps (``sigma``
+      then typically well estimated, as with ``lambda = 1``, large jumps,
+      five years of data) or because jumps are confounded with diffusion
+      (``sigma`` may be biased, as in some "lambda high, delta small" fits
+      with ``|corr|`` in 0.49..0.73). A small ``|corr|`` makes the first
+      more likely but does not rule out the second;
     * ``dt``, ``n_max``, ``seed``, ``bounds``, ``optimizer``, ``rng``,
       ``model_comparison_note``.
     """
@@ -521,6 +534,7 @@ def fit_merton_jumps_returns(returns: Any, *, n_starts: int = 8, seed: int | Non
         if eig_ok:
             eig_ok = bool(np.min(np.linalg.eigvalsh(hess)) > 0.0)
         id_reason: str | None = None
+        id_rel_se_only = False   # fired through SE(lambda)/lambda alone
         if not eig_ok:
             warnings.append("numerical Hessian is not positive definite: "
                             "standard errors omitted (flat or non-identified direction)")
@@ -540,10 +554,20 @@ def fit_merton_jumps_returns(returns: Any, *, n_starts: int = 8, seed: int | Non
                 if rel_se >= _ID_REL_SE_MAX or abs(corr) >= _ID_CORR_MAX:
                     id_reason = (f"SE(lambda)/lambda = {rel_se:.3g}, "
                                  f"corr(sigma, lambda) = {corr:.3g}")
-        if id_reason is not None:
+                    id_rel_se_only = not abs(corr) >= _ID_CORR_MAX
+        thresholds = (f"thresholds SE/lambda >= {_ID_REL_SE_MAX:g} "
+                      f"or |corr| >= {_ID_CORR_MAX:g}")
+        if id_reason is not None and id_rel_se_only:
             warnings.append(
-                f"jumps and diffusion are poorly separated ({id_reason}; thresholds "
-                f"SE/lambda >= {_ID_REL_SE_MAX:g} or |corr| >= {_ID_CORR_MAX:g}): "
+                f"jump intensity is poorly determined ({id_reason}; {thresholds}): "
+                "lambda may be far from the truth; this can reflect few jumps in "
+                "the sample (sigma typically still well estimated) or jumps "
+                "confounded with diffusion (sigma may be biased); |corr| below "
+                "the threshold makes the first more likely but does not rule out "
+                "the second")
+        elif id_reason is not None:
+            warnings.append(
+                f"jumps and diffusion are poorly separated ({id_reason}; {thresholds}): "
                 "lambda may be far from the truth and sigma biased; the standard "
                 "errors are not reliable in this regime")
 

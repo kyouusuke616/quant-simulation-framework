@@ -120,24 +120,56 @@ def test_prices_validation():
 # --- Identifiability warning based on estimated uncertainty (P2-E4.3-1) -----
 
 _POOR_SEPARATION = "jumps and diffusion are poorly separated"
+_LAMBDA_UNDETERMINED = "jump intensity is poorly determined"
 
 
 def _poorly_separated(fit):
     return [w for w in fit["warnings"] if w.startswith(_POOR_SEPARATION)]
 
 
-@pytest.mark.parametrize("lam, delta, data_seed", [(200.0, 0.005, 9), (100.0, 0.004, 13)])
-def test_high_intensity_small_jumps_warns_from_uncertainty(lam, delta, data_seed):
+def _lambda_undetermined(fit):
+    return [w for w in fit["warnings"] if w.startswith(_LAMBDA_UNDETERMINED)]
+
+
+def _identifiability(fit):
+    return _poorly_separated(fit) + _lambda_undetermined(fit)
+
+
+@pytest.mark.parametrize("lam, delta, data_seed, prefix", [
+    (200.0, 0.005, 9, _POOR_SEPARATION),        # corr(sigma, lambda) ~ -0.894
+    (100.0, 0.004, 13, _LAMBDA_UNDETERMINED),   # corr ~ -0.729: fires via SE/lambda only
+])
+def test_high_intensity_small_jumps_warns_from_uncertainty(lam, delta, data_seed, prefix):
     # "lambda high, delta small": the mixture is nearly normal, lambda-hat is
     # interior and far below the truth (27 vs 200; 3.2 vs 100), sigma-hat is
     # biased by > 4 reported SE, and no fixed-threshold check fires. Only the
     # uncertainty-based warning (SE(lambda)/lambda ~ 0.8 / 2.1) catches it.
+    # Exactly one identifiability warning; its wording depends on whether
+    # |corr(sigma, lambda)| reached the threshold (re-review P3-b).
     x = _merton_returns(5000, 0.08, 0.1, lam, 0.0, delta, seed=data_seed)
     fit = fit_merton_jumps_returns(x, n_starts=4, seed=0)
     assert 1.0 < fit["jump_intensity"] < 0.5 * lam
     assert fit["std_errors"] is not None
-    assert len(_poorly_separated(fit)) == 1, fit["warnings"]
-    assert "standard errors are not reliable" in _poorly_separated(fit)[0]
+    ident = _identifiability(fit)
+    assert len(ident) == 1, fit["warnings"]
+    assert ident[0].startswith(prefix), ident[0]
+    if prefix == _POOR_SEPARATION:
+        assert "standard errors are not reliable" in ident[0]
+    else:
+        assert "confounded with diffusion" in ident[0]
+
+
+def test_few_large_jumps_warns_lambda_undetermined_not_poor_separation():
+    # Re-review P3-b: few large jumps (lambda = 1 per year, m_J = -0.1,
+    # delta = 0.1, N = 1260, data seed 0). Measured SE(lambda)/lambda ~ 0.742
+    # (>= 0.5) with corr(sigma, lambda) ~ -0.026: the warning fires through
+    # the relative SE only and must not claim that jumps and diffusion are
+    # poorly separated.
+    x = _merton_returns(1260, 0.08, 0.2, 1.0, -0.1, 0.1, seed=0)
+    fit = fit_merton_jumps_returns(x, n_starts=4, seed=0)
+    assert fit["std_errors"] is not None
+    assert not _poorly_separated(fit), fit["warnings"]
+    assert len(_lambda_undetermined(fit)) == 1, fit["warnings"]
 
 
 def test_well_identified_fit_does_not_warn(synthetic):
@@ -153,6 +185,7 @@ def test_unavailable_covariance_warns(synthetic, monkeypatch):
     assert fit["std_errors"] is None
     assert any("not positive definite" in w for w in fit["warnings"])
     assert len(_poorly_separated(fit)) == 1
+    assert not _lambda_undetermined(fit)
 
 
 def test_high_intensity_at_bound_keeps_fixed_small_jump_warning():
