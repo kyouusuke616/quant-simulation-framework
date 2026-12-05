@@ -308,3 +308,27 @@ def test_default_path_still_downloads_with_period_keyword(monkeypatch, tmp_path)
     assert snapshot["source"] == "yfinance" and snapshot["requested_period"] == "2y"
     assert report["company_analysis"]["ticker"] == "TEST"
     assert sorted(path.name for path in tmp_path.iterdir()) == ["default"]
+
+
+def test_offline_after_csv_cache_names_full_file_period(no_network, tmp_path):
+    csv = tmp_path / "prices.csv"
+    csv.write_text(VALID_CSV)
+    cache = tmp_path / "cache"
+    app.main(["--ticker", "TEST", "--prices-csv", str(csv), "--cache-dir", str(cache),
+              *FAST, "--report", str(tmp_path / "csv.json")])
+    destination = tmp_path / "off.json"
+    with pytest.raises(SystemExit) as exit_info:
+        app.cli(["--ticker", "TEST", "--offline", "--cache-dir", str(cache), *FAST,
+                 "--report", str(destination)])
+    message = str(exit_info.value.code)
+    assert message.startswith("Erro: No cached snapshot for TEST (3y)")
+    assert "available periods for TEST: full_file" in message
+    assert not destination.exists() and not destination.with_suffix("").exists()
+
+
+def test_help_explains_csv_cache_period(capsys):
+    with pytest.raises(SystemExit):
+        app.build_parser().parse_args(["--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    # Both --offline and --prices-csv say where CSV entries are cached.
+    assert help_text.count("cached under period 'full_file'") == 2

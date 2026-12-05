@@ -131,3 +131,47 @@ def test_csv_missing_file(tmp_path):
 def test_csv_same_column_names_rejected(tmp_path):
     with pytest.raises(ValueError):
         CsvPriceProvider(tmp_path / "x.csv", date_column="c", close_column="c")
+
+
+# -- review E7.3 regressions -------------------------------------------------
+@pytest.mark.parametrize("body", [
+    "02/01/2024,10\n03/01/2024,11\n04/01/2024,12\n",   # dd/mm or mm/dd: ambiguous
+    "2024-01-02,10\n03/01/2024,11\n2024-01-04,12\n",
+    "Jan 2 2024,10\nJan 3 2024,11\nJan 4 2024,12\n",
+])
+def test_csv_requires_iso_dates(tmp_path, body):
+    path = _write(tmp_path, "date,close\n" + body)
+    with pytest.raises(ValueError, match="unparseable") as info:
+        CsvPriceProvider(path).fetch("X", "3y")
+    assert str(path) in str(info.value)
+
+
+def test_csv_accepts_iso_dates_at_midnight(tmp_path):
+    body = "2024-01-02T00:00:00,10\n2024-01-03 00:00:00,11\n2024-01-04,12\n"
+    prices = CsvPriceProvider(_write(tmp_path, "date,close\n" + body)).fetch("X", "3y")
+    assert list(prices.index) == list(pd.to_datetime(["2024-01-02", "2024-01-03",
+                                                      "2024-01-04"]))
+
+
+def test_csv_rejects_intraday_timestamps(tmp_path):
+    body = "2024-01-02 10:00,1\n2024-01-02 15:00,2\n2024-01-03 10:00,3\n"
+    path = _write(tmp_path, "date,close\n" + body)
+    with pytest.raises(ValueError, match="intraday") as info:
+        CsvPriceProvider(path).fetch("X", "3y")
+    assert str(path) in str(info.value)
+
+
+def test_csv_rejects_boolean_closes(tmp_path):
+    body = "2024-01-02,True\n2024-01-03,True\n2024-01-04,True\n"
+    path = _write(tmp_path, "date,close\n" + body)
+    with pytest.raises(ValueError, match="numeric") as info:
+        CsvPriceProvider(path).fetch("X", "3y")
+    assert str(path) in str(info.value)
+
+
+def test_csv_timezone_aware_message_is_specific(tmp_path):
+    body = ("2024-01-02T00:00:00+00:00,10\n2024-01-03T00:00:00+00:00,11\n"
+            "2024-01-04T00:00:00+00:00,12\n")
+    path = _write(tmp_path, "date,close\n" + body)
+    with pytest.raises(ValueError, match="has timezone-aware dates; require naive calendar"):
+        CsvPriceProvider(path).fetch("X", "3y")

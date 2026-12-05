@@ -61,10 +61,16 @@ class CsvPriceProvider:
 
     The file must contain the columns ``date_column`` and ``close_column``
     (exact names); any other column is allowed and ignored. Rows are used in
-    file order: dates must be parseable, present, unique and strictly
-    increasing; nothing is sorted, imputed or dropped. Closes must be positive
-    finite numbers (empty, NaN, text, zero, negative or infinite values are
-    rejected by ``validate_prices``).
+    file order: dates must be present, unique and strictly increasing; nothing
+    is sorted, imputed or dropped. Closes must be positive finite numbers
+    (empty, NaN, text, zero, negative or infinite values are rejected by
+    ``validate_prices``; a boolean column is rejected as non-numeric).
+
+    Dates must be ISO 8601 (``YYYY-MM-DD``, parsed with
+    ``format="ISO8601"``): day-first or month-first forms such as
+    ``02/01/2024`` are ambiguous and rejected. The data are daily
+    (snapshots record ``interval="1d"``), so a time of day other than
+    midnight is rejected; ``2024-01-02T00:00:00`` is accepted.
 
     Timezones: dates must be timezone-naive calendar dates (e.g.
     ``2024-01-02``). Any UTC offset or timezone is rejected, mixed or not,
@@ -109,10 +115,11 @@ class CsvPriceProvider:
             with warnings.catch_warnings():
                 # Inconsistent formats raise below; the inference warning is noise.
                 warnings.simplefilter("ignore", UserWarning)
-                parsed = pd.to_datetime(raw_dates, errors="raise")
+                parsed = pd.to_datetime(raw_dates, errors="raise", format="ISO8601")
         except (ValueError, TypeError, OverflowError) as exc:
             raise ValueError(f"Price CSV {path} has unparseable dates in column "
-                             f"{self.date_column!r}: {exc}") from exc
+                             f"{self.date_column!r} (require ISO 8601 dates such as "
+                             f"2024-01-02): {exc}") from exc
         if isinstance(parsed.dtype, pd.DatetimeTZDtype):
             raise ValueError(f"Price CSV {path} has timezone-aware dates; require "
                              f"naive calendar dates such as 2024-01-02.")
@@ -121,8 +128,19 @@ class CsvPriceProvider:
             raise ValueError(f"Price CSV {path} has dates with mixed timezones or types "
                              f"in column {self.date_column!r}.")
         index = pd.DatetimeIndex(parsed, name=self.date_column)
-        prices = pd.Series(table[self.close_column].to_numpy(), index=index, name=ticker)
+        if (index != index.normalize()).any():
+            raise ValueError(f"Price CSV {path} has intraday timestamps in column "
+                             f"{self.date_column!r}; require daily dates (interval 1d).")
+        closes = table[self.close_column]
+        prices = pd.Series(closes.to_numpy(), index=index, name=ticker)
         try:
-            return validate_prices(prices, min_observations=3, require_dates=True)
+            validated = validate_prices(prices, min_observations=3, require_dates=True)
         except ValueError as exc:
             raise ValueError(f"Invalid price CSV {path}: {exc}") from exc
+        # Checked after validate_prices so text keeps its message; booleans
+        # would otherwise be cast silently to 1.0.
+        if (pd.api.types.is_bool_dtype(closes.dtype)
+                or not pd.api.types.is_numeric_dtype(closes.dtype)):
+            raise ValueError(f"Invalid price CSV {path}: column {self.close_column!r} "
+                             f"must be numeric, found dtype {closes.dtype}.")
+        return validated

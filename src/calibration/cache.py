@@ -5,7 +5,14 @@ Each entry is one ``simulation.report.historical_snapshot`` dictionary
 observations), stored as a JSON file keyed by
 ``(ticker, requested_period, retrieved_at)``. Entries are verified with
 ``simulation.report.prices_from_snapshot`` both when stored and when loaded,
-so a tampered checksum or tampered metadata is rejected (``ValueError``).
+so a tampered checksum or tampered metadata is rejected (``ValueError``),
+and ``source`` must be one of ``KNOWN_SOURCES``.
+
+Integrity, not authentication: the SHA-256 covers only the observations
+(dates and closes) and is stored next to them, so it detects accidental
+corruption but not deliberate tampering; anyone who can write the directory
+can rewrite data and checksum together. Metadata are checked by rebuilding
+the snapshot, which also only guards against inconsistency.
 
 Offline mode: this module never imports ``yfinance`` nor ``calibration.data``
 and never touches the network. A missing entry raises ``FileNotFoundError``;
@@ -39,6 +46,7 @@ import pandas as pd
 _SUFFIX = ".json"
 _TEMP_PREFIX = ".tmp-"
 _READABLE_CHARS = 48
+KNOWN_SOURCES = frozenset({"yfinance", "local_csv"})
 
 
 class SnapshotCache:
@@ -65,7 +73,7 @@ class SnapshotCache:
         """
         key = _key(ticker, period, retrieved_at)
         digest = sha256(json.dumps(list(key), ensure_ascii=True).encode()).hexdigest()[:32]
-        readable = "_".join(quote(part, safe="")[:_READABLE_CHARS] for part in key)
+        readable = "_".join(_readable(part) for part in key)
         return self.directory / f"snapshot-{readable}-{digest}{_SUFFIX}"
 
     # -- write ----------------------------------------------------------
@@ -75,7 +83,10 @@ class SnapshotCache:
         The JSON is written to a temporary file in the same directory and
         published with ``os.link`` (fails if the target exists). Where hard
         links are unsupported, an exclusive create (``open(..., "xb")``) is
-        used: still no overwrite, but not atomic.
+        used: still no overwrite, but not atomic. If that write fails, the
+        target created by this call is removed, so no partial entry remains
+        (a crash of the process itself can still leave one, which ``load``
+        then rejects).
         """
         _verify(snapshot, where="snapshot to store")
         key = _key(snapshot["ticker"], snapshot["requested_period"],
@@ -95,10 +106,18 @@ class SnapshotCache:
                 return _existing(target, payload)
             except OSError:
                 try:
-                    with open(target, "xb") as handle:
-                        handle.write(payload)
+                    handle = open(target, "xb")
                 except FileExistsError:
                     return _existing(target, payload)
+                try:
+                    with handle:
+                        handle.write(payload)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                except BaseException:
+                    # This call created the target, so a partial file is ours.
+                    target.unlink(missing_ok=True)
+                    raise
         finally:
             temp.unlink(missing_ok=True)
         return target
@@ -124,15 +143,27 @@ class SnapshotCache:
                 period: str | None = None) -> list[tuple[str, str, str]]:
         """List keys ``(ticker, requested_period, retrieved_at)``, optionally filtered.
 
-        Every entry file is parsed (not hash-verified); an unreadable file or
-        one stored under a name that does not match its key raises
-        ``ValueError``. Order: sorted by the key strings.
+        Only candidate files are parsed (not hash-verified): with ``ticker``
+        (and ``period``) given, files whose name does not start with the
+        readable prefix of that key are skipped, so an unrelated invalid file
+        cannot block other keys. A candidate that is unreadable, has an
+        invalid key or is stored under a name that does not match its key
+        raises ``ValueError`` (fail closed). Without ``ticker`` every
+        ``snapshot-*.json`` file is a candidate. Order: sorted by the key
+        strings.
         """
         if not self.directory.is_dir():
             return []
+        prefix = "snapshot-"
+        if ticker is not None:
+            prefix += _readable(ticker) + "_"
+            if period is not None:
+                prefix += _readable(period) + "_"
         keys = []
         # Temporary files end in ".tmp" and are never matched.
         for path in sorted(self.directory.glob(f"snapshot-*{_SUFFIX}")):
+            if not path.name.startswith(prefix):
+                continue
             snapshot = _read(path)
             try:
                 key = _key(snapshot["ticker"], snapshot["requested_period"],
@@ -153,9 +184,17 @@ class SnapshotCache:
         is fully verified, so one corrupted entry makes this fail with
         ``ValueError`` instead of being skipped. Ties between different
         snapshots at the same instant are ambiguous and raise ``ValueError``.
+        A missing entry raises ``FileNotFoundError``, listing the periods
+        cached for ``ticker`` when there are any.
         """
         keys = self.entries(ticker, period)
         if not keys:
+            periods = sorted({key[1] for key in self.entries(ticker)})
+            if periods:
+                raise FileNotFoundError(
+                    f"No cached snapshot for {ticker} ({period}) in {self.directory}; "
+                    f"available periods for {ticker}: {', '.join(periods)} "
+                    f"(select one with --period).")
             raise FileNotFoundError(
                 f"No cached snapshot for {ticker} ({period}) in {self.directory}; "
                 f"run once online with --cache-dir to populate it.")
@@ -166,6 +205,10 @@ class SnapshotCache:
             raise ValueError(f"Ambiguous cached snapshots for {ticker} ({period}): "
                              f"different data retrieved at the same instant {newest}.")
         return best[0]
+
+
+def _readable(part: str) -> str:
+    return quote(part, safe="")[:_READABLE_CHARS]
 
 
 def _key(ticker: Any, period: Any, retrieved_at: Any) -> tuple[str, str, str]:
@@ -195,6 +238,9 @@ def _verify(snapshot: Any, *, where: str) -> None:
     except ValueError as exc:
         raise ValueError(f"Invalid {where}: {exc}") from exc
     _key(snapshot["ticker"], snapshot["requested_period"], snapshot["retrieved_at"])
+    if not isinstance(snapshot["source"], str) or snapshot["source"] not in KNOWN_SOURCES:
+        raise ValueError(f"Invalid {where}: unknown source {snapshot['source']!r}; "
+                         f"expected one of {sorted(KNOWN_SOURCES)}.")
 
 
 def _serialize(snapshot: Mapping[str, Any]) -> bytes:
