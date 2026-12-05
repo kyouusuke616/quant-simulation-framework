@@ -100,7 +100,8 @@ def test_size_under_iid_normal_slow():
     """R = 500, seed 20261128. Band 0.05 +- 3*sqrt(0.05*0.95/500) = [0.0208, 0.0792].
 
     Measured (SciPy 1.18.1): JB 0.068, AD 0.060, LB(r) 0.044/0.030/0.050,
-    LB(r^2) 0.040/0.038/0.050, ARCH 0.046, skew 0.068, kurt 0.060. JB's 0.068
+    LB(eps^2) 0.042/0.038/0.050 (re-measured after the eps^2 change; LB(r^2) was
+    0.040/0.038/0.050), ARCH 0.046, skew 0.068, kurt 0.060. JB's 0.068
     is Monte Carlo noise (about +1.8 SE at R = 500), not liberal behaviour:
     an independent MC of the reviewer measured the asymptotic JB size as
     conservative, 0.0299 +- 0.0009 at n = 30 and 0.048 at n = 750. It stays
