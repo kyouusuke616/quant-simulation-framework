@@ -20,6 +20,16 @@ truncated at ``n_max = poisson.isf(1e-14, LAMBDA_MAX*dt)`` (16 for
 objective is a smooth function of the parameters. The neglected Poisson mass
 is below 1e-14 for every admissible ``lambda <= LAMBDA_MAX``.
 
+That bound limits the neglected PROBABILITY, not the relative error of the
+density at a given ``x``: for an observation far in the tail the omitted
+components (``n > n_max``, variance ``sigma^2*dt + n*delta^2``) can dominate
+the kept ones, so the truncated log-density of an extreme outlier can be far
+below the full mixture's. Example: ``merton_daily_loglik((0.05, 0.15, 2.0,
+-0.05, 0.02), [3.0, 0.0])`` is -1215.01 with the default ``n_max = 16`` and
+-1050.58 with ``n_max = 60`` (unchanged at 100). This is a documented
+limitation of the fixed truncation, not corrected here; pass a larger
+``n_max`` to :func:`merton_daily_loglik` to check such data.
+
 Units: ``mu`` (price drift, ``E[S_T] = S_0 e^{mu T}``) and ``lambda``
 (jumps per year) in year^-1, ``sigma`` in year^-1/2, ``m_J`` and ``delta`` in
 log-price units per jump (dimensionless). ``mu`` is the drift of the PRICE,
@@ -346,11 +356,18 @@ def _hessian(f: Any, theta: FloatArray, steps: FloatArray) -> FloatArray:
 _HESS_FLOORS = np.array([0.1, 0.01, 1.0, 0.01, 0.01])  # typical scale per parameter
 _HESS_REL_STEP = 1e-4                                  # ~ eps**(1/4)
 # Uncertainty-based identifiability warning (see fit_merton_jumps_returns).
-# Thresholds chosen from synthetic fits (N = 5000, n_starts = 4, seed = 0):
-# well-identified regimes gave SE(lambda)/lambda <= 0.26 and
-# |corr(sigma, lambda)| <= 0.59 (37 fits); the "lambda high, delta small"
-# regime gave SE(lambda)/lambda >= 0.73 and |corr| >= 0.49 (8 interior fits).
+# Thresholds from synthetic fits (N = 5000, n_starts = 4, seed = 0; data
+# generator of tests/test_jump_calibration.py). Well-identified regimes: no
+# false alarm (0/56 fits, E4 re-review). "lambda high, delta small" regime
+# (sigma = 0.1, m_J = 0; lambda = 200, delta = 0.005 and lambda = 100,
+# delta = 0.004; data seeds 0..39): the warning fired in every interior fit
+# (22/22 and 15/15; the other 18 and 25 ended at a bound), mostly with
+# |corr(sigma, lambda)| >= 0.86, but 3 of the lambda = 100 fits fired only
+# through SE/lambda (1.87..2.28) with |corr| = 0.49..0.73.
 # SE/lambda >= 0.5 means the Wald 95% interval for lambda reaches ~0.
+# Known false positive (re-review P3-b, open): with few large jumps (e.g.
+# lambda = 1, m_J = -0.1, delta = 0.1, N = 1260) SE/lambda >= 0.5 alone fires
+# with |corr| <= 0.26 although sigma is well estimated.
 _ID_REL_SE_MAX = 0.5
 _ID_CORR_MAX = 0.8
 

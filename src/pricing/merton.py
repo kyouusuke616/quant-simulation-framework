@@ -28,9 +28,10 @@ both Poisson weights and no ``e^{-r_n T}`` factor::
 ``v_n = 0`` uses the discounted payoff on the deterministic forward (as
 ``bs_price`` does). ``ln p_n`` and ``ln p'_n`` are computed with Loader's
 saddle-point form (``stirlerr`` and ``bd0``; Loader, C. "Fast and accurate
-computation of binomial probabilities", 2000), accurate to O(eps) in log
-even when ``lambda' T ~ 1e6`` (the naive ``-m + n ln m - ln n!`` loses
-``~eps*m``); the drift uses ``lambda k T`` directly, so an underflowing
+computation of binomial probabilities", 2000), whose error in log does not
+grow with the mean (``stirlerr`` adds an absolute ~1e-16 for ``n > 15`` and
+up to ~7e-15 for ``n <= 15``), even when ``lambda' T ~ 1e6`` (the naive
+``-m + n ln m - ln n!`` loses ``~eps*m``); the drift uses ``lambda k T`` directly, so an underflowing
 ``lambda' T`` does not drop the compensation ``-lambda k``. Algebraically ``call_n`` lies in
 ``[0, p'_n S e^{-qT}]`` and ``put_n`` in ``[0, p_n K e^{-rT}]``; each computed
 term is clipped to its interval (rounding only). The put is NOT obtained by
@@ -115,7 +116,11 @@ def _stirlerr(n: FloatArray) -> FloatArray:
     out[small] = gammaln(ns + 1.0) - (ns + 0.5) * np.log(ns) + ns - _HALF_LOG_2PI
     nl = n[~small]
     inv2 = 1.0 / (nl * nl)
-    # Asymptotic series; for n > 15 the first omitted term is < 1e-17.
+    # Asymptotic series truncated after the n^-9 term; the first omitted
+    # term is 691/(360360 n^11): ~1.1e-16 at n = 16, < 1e-17 for n >= 20.
+    # For n <= 15 the difference of O(10)-sized terms above is not O(eps):
+    # its absolute error, measured against 50-digit Decimal arithmetic, is
+    # up to ~7.4e-15 (n = 14).
     out[~small] = (1.0 / 12.0 - inv2 * (1.0 / 360.0 - inv2 * (
         1.0 / 1260.0 - inv2 * (1.0 / 1680.0 - inv2 / 1188.0)))) / nl
     return out
@@ -139,7 +144,7 @@ def _bd0(x: FloatArray, m: float) -> FloatArray:
 
 
 def _log_poisson_pmf(n: FloatArray, mean: float) -> FloatArray:
-    """``ln Pois(n; mean)`` for integer-valued ``n >= 0``, to O(eps) absolute error.
+    """``ln Pois(n; mean)`` for integer-valued ``n >= 0`` (see ``_stirlerr`` for its error).
 
     The naive ``-mean + n ln(mean) - ln n!`` loses ``~eps*mean`` to
     cancellation (1e-11 relative at mean ~ 1e5); this uses the saddle-point
@@ -163,10 +168,21 @@ def _mean_range(mean: float, tol: float) -> tuple[int, int]:
     if mean == 0.0:
         return 0, 0
     half = 0.5 * tol
-    lo = max(int(poisson.ppf(half, mean)), 0)
+    lo_q = float(poisson.ppf(half, mean))
+    hi_q = float(poisson.isf(half, mean))
+    if not (math.isfinite(lo_q) and math.isfinite(hi_q)):
+        # SciPy returns nan for very large means (~1e10..1e12, depending on
+        # the quantile). At the default tol = 1e-14 the series would exceed
+        # MAX_SERIES_TERMS long before (width ~ 2*7.8*sqrt(mean) ~ 1.5e6
+        # terms at mean = 1e10), so this is reported as the same limit.
+        raise ValueError(
+            f"Poisson quantiles of mean {mean:.6g} are not computable "
+            f"(lambda*T or lambda*(1 + k)*T too large); the Merton series "
+            f"cannot be truncated within MAX_SERIES_TERMS = {MAX_SERIES_TERMS}")
+    lo = max(int(lo_q), 0)
     while lo > 0 and poisson.cdf(lo - 1, mean) >= half:
         lo -= 1
-    hi = int(poisson.isf(half, mean))
+    hi = int(hi_q)
     while poisson.sf(hi, mean) >= half:
         hi += 1
     return lo, hi

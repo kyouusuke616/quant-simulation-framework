@@ -182,3 +182,16 @@ def test_poisson_log_weights_accurate_for_large_means():
             naive = -mean + n * math.log(mean) - gammaln(n + 1.0)
             np.testing.assert_allclose(_log_poisson_pmf(n, mean), naive, rtol=0, atol=1e-12)
     assert _log_poisson_pmf(np.array([0.0, 1.0]), 0.0).tolist() == [0.0, -math.inf]
+
+
+@pytest.mark.parametrize("lam, m_j, delta", [
+    (2267.6, 18.157, 1.379),   # review repro: lambda' T ~ 6.9e11 (SciPy ppf/isf -> nan)
+    (1.0e12, 0.0, 0.0),        # lambda T itself too large
+])
+@pytest.mark.parametrize("kind", ["call", "put"])
+def test_huge_poisson_mean_raises_clear_value_error(lam, m_j, delta, kind):
+    # Re-review P3-a: SciPy's Poisson quantiles are nan for means ~1e11-1e12,
+    # and int(nan) used to raise "cannot convert float NaN to integer" before
+    # the MAX_SERIES_TERMS check. The error must name the series limit.
+    with pytest.raises(ValueError, match="MAX_SERIES_TERMS"):
+        merton_price(100.0, 100.0, 1.53, 0.03, 0.0, 0.2, lam, m_j, delta, kind)
