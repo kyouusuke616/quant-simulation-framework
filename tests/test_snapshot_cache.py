@@ -238,3 +238,94 @@ def test_stray_non_snapshot_files_are_ignored(tmp_path):
     (tmp_path / ".tmp-1-abc.tmp").write_text("partial")
     (tmp_path / "notes.txt").write_text("hello")
     assert len(cache.entries()) == 1
+
+
+# -- review E7.3 regressions -------------------------------------------------
+def test_latest_lists_other_cached_periods_of_the_ticker(tmp_path):
+    cache = SnapshotCache(tmp_path)
+    cache.store(_snapshot(period="full_file"))
+    cache.store(_snapshot(period="1y", closes=(4.0, 5.0, 6.0)))
+    cache.store(_snapshot(ticker="OTHER", period="5y"))
+    with pytest.raises(FileNotFoundError,
+                       match=r"No cached snapshot for PETR4.SA \(3y\).*available periods "
+                             r"for PETR4.SA: 1y, full_file") as info:
+        cache.latest("PETR4.SA", PERIOD)
+    assert "5y" not in str(info.value)  # other tickers' periods are not listed
+
+
+def test_invalid_file_only_blocks_keys_it_could_hold(tmp_path):
+    cache = SnapshotCache(tmp_path)
+    snap = _snapshot()
+    cache.store(snap)
+    (tmp_path / "snapshot-notes.json").write_text("{}")
+    assert cache.latest("PETR4.SA", PERIOD) == snap
+    assert cache.entries("PETR4.SA") == [("PETR4.SA", PERIOD, snap["retrieved_at"])]
+    with pytest.raises(ValueError, match="invalid key"):
+        cache.entries()  # unfiltered listing: every file is a candidate
+    # Fail closed for a corrupted candidate of the requested key.
+    (tmp_path / "snapshot-PETR4.SA_3y_garbage.json").write_text("{}")
+    with pytest.raises(ValueError, match="invalid key"):
+        cache.latest("PETR4.SA", PERIOD)
+    assert cache.entries("OTHER") == []
+
+
+def test_fallback_write_failure_leaves_no_partial_entry(tmp_path, monkeypatch):
+    import builtins
+    import errno
+
+    import calibration.cache as module
+
+    def no_link(*args, **kwargs):
+        raise PermissionError("hard links unsupported")
+
+    class Partial:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.handle.close()
+
+        def __getattr__(self, name):
+            return getattr(self.handle, name)
+
+        def write(self, data):
+            self.handle.write(data[:20])
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    def disk_full_open(path, mode="r", *args, **kwargs):
+        handle = builtins.open(path, mode, *args, **kwargs)
+        if mode == "xb" and not Path(path).name.startswith(".tmp-"):
+            return Partial(handle)
+        return handle
+
+    monkeypatch.setattr(module.os, "link", no_link)
+    monkeypatch.setattr(module, "open", disk_full_open, raising=False)
+    cache = SnapshotCache(tmp_path)
+    snap = _snapshot()
+    with pytest.raises(OSError, match="No space left"):
+        cache.store(snap)
+    assert list(tmp_path.iterdir()) == []
+    monkeypatch.undo()
+    path = cache.store(snap)
+    assert cache.load(snap["ticker"], PERIOD, snap["retrieved_at"]) == snap
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_unknown_source_rejected(tmp_path):
+    cache = SnapshotCache(tmp_path)
+    snap = _snapshot()
+    unknown = historical_snapshot(pd.Series([10.0, 10.5, 10.25],
+                                            index=pd.date_range("2024-01-01", periods=3)),
+                                  ticker=snap["ticker"], period=PERIOD,
+                                  retrieved_at=snap["retrieved_at"], source="someone")
+    with pytest.raises(ValueError, match="unknown source 'someone'"):
+        cache.store(unknown)
+    path = cache.store(snap)
+    data = json.loads(path.read_text())
+    data["source"] = "someone"
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="unknown source"):
+        cache.load(snap["ticker"], PERIOD, snap["retrieved_at"])

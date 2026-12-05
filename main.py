@@ -128,10 +128,14 @@ def build_parser() -> argparse.ArgumentParser:
     source = data.add_mutually_exclusive_group()
     source.add_argument("--offline", action="store_true",
                         help="use the latest cached snapshot for --ticker/--period from "
-                             "--cache-dir; never uses the network (no company data)")
+                             "--cache-dir; never uses the network (no company data); "
+                             "CSV entries are cached under period 'full_file', so pass "
+                             "--period full_file to reuse them")
     source.add_argument("--prices-csv", type=Path, metavar="PATH",
-                        help="local CSV with 'date' and 'close' columns (adjusted daily "
-                             "closes); --period is ignored and no company data is fetched")
+                        help="local CSV with 'date' (ISO YYYY-MM-DD) and 'close' columns "
+                             "(adjusted daily closes); --period is ignored, the entry is "
+                             "cached under period 'full_file', and no company data is "
+                             "fetched")
     data.add_argument("--cache-dir", type=Path, metavar="DIR",
                       help="snapshot cache: new downloads/CSV reads are stored here "
                            "(never overwritten); required by --offline")
