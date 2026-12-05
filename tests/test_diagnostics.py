@@ -253,6 +253,16 @@ def test_tiny_relative_spread_stays_defined():
     assert all(t["pvalue"] is not None for t in result["tests"])
 
 
+def test_spread_between_absolute_tolerance_and_1e_11_stays_defined():
+    # Relative spread ~1e-12 (~4.5e3 ulps) lies above the 64*eps absolute
+    # tolerance on |eps| (~1.4e-14) and below 1e-11: pins the tolerance there.
+    x = 1.0 + 1e-12 * np.random.default_rng(6).normal(size=500)
+    assert 1e-13 < np.ptp(x) / np.max(np.abs(x)) < 1e-11
+    result = gbm_diagnostics(x, holm=True)
+    assert result["multiple_testing"]["m"] == 11
+    assert all(t["pvalue"] is not None for t in result["tests"])
+
+
 @pytest.mark.parametrize("x", [
     # Tick-size prices: ~81% zero returns.
     np.diff(np.log(0.01 * (1000 + np.cumsum(

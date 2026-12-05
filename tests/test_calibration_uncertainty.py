@@ -224,3 +224,36 @@ def test_level_mismatch_note_and_library_versions():
     assert dec["calibration_uncertainty"]["library_versions"] == {
         "numpy": np.__version__, "scipy": scipy.__version__}
     json.dumps(dec, allow_nan=False)
+
+
+def test_decomposition_validates_replicates_before_skipping_bootstrap():
+    # n < 10 skips the default-length bootstrap; invalid replicates must still
+    # raise instead of being ignored with the skipped component.
+    x = np.random.default_rng(7).normal(0.0, 0.01, size=8)
+    for bad in (0, 1, True):
+        with pytest.raises(ValueError):
+            uncertainty_decomposition(x, 100.0, 1.0, replicates=bad)
+
+
+def test_foreign_warnings_keep_their_origin(monkeypatch):
+    # A warning raised outside calibration.uncertainty inside the captured
+    # block is re-issued with its own file, not attributed to the caller.
+    import calibration.uncertainty as module
+
+    original = module.drift_standard_error
+
+    def noisy(*args, **kwargs):
+        warnings.warn("foreign deprecation", DeprecationWarning, stacklevel=1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(module, "drift_standard_error", noisy)
+    x = np.random.default_rng(8).normal(0.0, 0.01, size=300)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        # Call from a distinct pseudo-file so that "attributed to the caller"
+        # and "kept at its origin" are distinguishable.
+        exec(compile("uncertainty_decomposition(x, 100.0, 1.0, draws=50, replicates=50)",
+                     "<caller>", "exec"),
+             {"uncertainty_decomposition": uncertainty_decomposition, "x": x})
+    foreign = [w for w in caught if str(w.message) == "foreign deprecation"]
+    assert foreign and all(w.filename == __file__ for w in foreign)

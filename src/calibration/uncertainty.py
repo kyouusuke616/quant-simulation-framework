@@ -222,7 +222,7 @@ def sigma_chi2_interval(returns: Any, *, level: float = 0.95) -> dict[str, Any]:
     clustering (normal innovations, alpha = 0.10, beta = 0.85, n = 750) the
     nominal 95% interval covered far less in independent Monte Carlo
     studies: researcher 0.36-0.47, reviewer 0.427 +- 0.029 (R = 300),
-    tester 0.40-0.49; with normal data the researcher measured 0.94. Prefer
+    tester 0.38-0.49; with normal data the researcher measured 0.94. Prefer
     the block bootstrap under dependence.
     Constant returns give the degenerate interval [0, 0] with a note.
     """
@@ -544,8 +544,13 @@ def uncertainty_decomposition(returns: Any, s0: float, horizon: float,
       with a note when the diagnostics are undefined (n < 8, constant returns).
 
     The result is JSON-compatible (``json.dumps(..., allow_nan=False)``).
-    Warnings raised by the components (e.g. n/L < 10) are re-issued once
-    each, attributed to the caller of this function.
+    Warnings raised by this module's components (e.g. n/L < 10) are
+    re-issued once each, attributed to the caller of this function; warnings
+    from other modules are re-issued with their original file and line, so
+    the usual filters (e.g. hidden DeprecationWarning) still apply. Capturing
+    uses ``warnings.catch_warnings``, which swaps process-wide state: warnings
+    emitted concurrently by other threads during the call may be collected
+    and re-issued here (not thread-safe, as in the standard library).
     """
     from validation.diagnostics import gbm_diagnostics
 
@@ -592,6 +597,10 @@ def uncertainty_decomposition(returns: Any, s0: float, horizon: float,
             calibration["sigma_block_bootstrap_note"] = None
     seen: set[tuple[type[Warning], str]] = set()
     for item in caught:
+        if item.filename != __file__:
+            warnings.warn_explicit(item.message, item.category, item.filename,
+                                   item.lineno)
+            continue
         key = (item.category, str(item.message))
         if key not in seen:
             seen.add(key)
