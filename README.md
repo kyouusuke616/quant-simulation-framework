@@ -176,9 +176,9 @@ monte-carlo-gbm/
 ├── main.py                  # Simulation and replay CLI
 ├── src/
 │   ├── simulation/          # GBM paths, plots and JSON reports
-│   ├── calibration/         # Historical prices, parameter estimates and fundamentals
+│   ├── calibration/         # Historical prices, estimates, parameter uncertainty, providers, snapshot cache
 │   ├── risk/                # Terminal loss statistics
-│   ├── validation/          # Analytical benchmarks, convergence, backtests, sensitivity
+│   ├── validation/          # Analytical benchmarks, convergence, backtests, sensitivity, GBM diagnostics
 │   ├── pricing/             # Black-Scholes-Merton prices, Greeks and implied volatility (risk-neutral)
 │   └── forecasting/         # Experimental volatility forecasting (python -m forecasting)
 ├── tests/                   # Offline tests, including test_gbm.py and test_statistics.py
@@ -413,6 +413,111 @@ and reports without sensitivity. To add/recompute scenarios during replay, use
 `--calibration-sensitivity --scenario-levels 5`; to omit them from the new
 output, use `--no-calibration-sensitivity`. Input report integrity is checked
 before any requested diagnostic changes.
+
+### GBM diagnostics (model error)
+
+`validation.diagnostics.gbm_diagnostics(returns, lags=(5, 10, 20), arch_lags=5,
+alpha=0.05, holm=False)` tests whether daily log returns are consistent with
+the i.i.d. normal GBM. It reports the statistic, p-value, degrees of freedom
+and null hypothesis for each test:
+
+- Jarque-Bera and Anderson-Darling normality (D'Agostino-Stephens p-value;
+  `pvalue_bound: "upper"` beyond the tabulated range);
+- Ljung-Box on `r` and on `eps^2 = (r - mean r)^2` at lags 5/10/20;
+- Engle's ARCH-LM;
+- skewness and excess kurtosis with exact standard errors under normality.
+
+```python
+from calibration.estimation import log_returns
+from validation.diagnostics import gbm_diagnostics
+
+report = gbm_diagnostics(log_returns(prices), holm=True)
+report["heteroskedasticity"]["arch_lm"]["pvalue"]
+report["multiple_testing"]["warning"]   # p-values are not corrected by default
+```
+
+These diagnostics measure **model error**. They are not Monte Carlo error and
+not calibration uncertainty, and failing to reject does not validate the
+model, because short samples have low power. Degenerate inputs raise
+`ValueError`: constant returns, `n < 8`, lags `>= n`, or memory above the
+budget. Undefined squared-return tests return `null` with a note.
+
+### Calibration uncertainty of `mu` and `sigma`
+
+`calibration.uncertainty` quantifies the sampling error of the historical
+estimates:
+
+- `drift_standard_error`: `SE(mu)`. The annual drift has a standard error
+  of about `sigma/sqrt(years)`, so three years of data at 30% volatility
+  give about ±17 percentage points.
+- `sigma_chi2_interval`: exact chi-square interval for `sigma`, valid only
+  for i.i.d. normal returns.
+- `sigma_block_bootstrap_interval`: moving-block bootstrap, which reuses
+  `forecasting.uncertainty.block_indices`.
+- `propagate_parameter_uncertainty`: draws `(mu, sigma)` from the sampling
+  distribution, parametric or by block bootstrap, and maps each draw to the
+  analytic GBM mean, quantiles and VaR (`interval_kind:
+  "calibration_uncertainty"`).
+- `uncertainty_decomposition`: keeps three labeled sections separate:
+  - `monte_carlo_error`: the E1 `risk_intervals`
+    (`interval_kind: "monte_carlo_estimator"`);
+  - `calibration_uncertainty`;
+  - `model_error`: the diagnostics above.
+
+```python
+from calibration.uncertainty import returns_from_prices, uncertainty_decomposition
+
+decomposition = uncertainty_decomposition(returns_from_prices(prices), s0=100.0,
+                                          horizon=1.0, alpha=0.95, seed=42)
+```
+
+The bands are frequentist sampling distributions of the estimators under the
+model. They are not predictive intervals or guaranteed price ranges, and they
+exclude model and Monte Carlo error.
+
+Measured 95% coverage of the `sigma` intervals (fixed seeds, `n = 750`):
+
+| Data | Chi-square | Block bootstrap |
+| --- | --- | --- |
+| i.i.d. normal | ≈ 0.96 | ≈ 0.95 |
+| GARCH(1,1), α = 0.10, β = 0.85 | 0.40–0.49 | 0.59–0.79, depending on block length |
+
+Under volatility clustering the block bootstrap remains well below nominal,
+but it is far better than the chi-square interval. These functions are
+library only; they are not yet in the CLI or JSON report (planned for E9).
+
+### Offline data, local CSV and snapshot cache
+
+New runs can store and reuse their price snapshots, keyed by
+`(ticker, period, retrieved_at)` and verified by SHA-256, in the same format
+as `historical_data`:
+
+```bash
+# Online run that also stores its snapshot (entries are never overwritten)
+python main.py --ticker AAPL --period 3y --cache-dir data-cache --no-plot
+# Later, without network: latest cached snapshot for AAPL/3y
+python main.py --ticker AAPL --period 3y --offline --cache-dir data-cache --no-plot
+# Local CSV with ISO dates and adjusted daily closes (columns: date, close)
+python main.py --ticker MYASSET --prices-csv prices.csv --cache-dir data-cache --no-plot
+python main.py --ticker MYASSET --period full_file --offline --cache-dir data-cache --no-plot
+```
+
+- `--offline` requires `--cache-dir`. It fails with a clear error when no
+  matching entry exists and never falls back to the network; the error lists
+  other cached periods for the ticker.
+- `--offline` and `--prices-csv` skip company fundamentals, which need the
+  network.
+- CSV data ignores `--period` and is recorded as `requested_period:
+  "full_file"`. Dates must be ISO, daily and timezone-naive.
+- `--offline` and `--prices-csv` are mutually exclusive, and `--replay`
+  rejects all three flags.
+- In Python, use `calibration.providers.PriceProvider` (`YFinanceProvider`,
+  `CsvPriceProvider`) and `calibration.cache.SnapshotCache`.
+
+The cache is **not point-in-time**. `retrieved_at` is the download time, and
+adjusted closes may later be revised for dividends and splits. The SHA-256
+covers the observations: it detects accidental corruption, not deliberate
+tampering. `yfinance` must still be installed to import the CLI.
 
 ### Reproducible reports
 
@@ -922,6 +1027,7 @@ implemented yet; see `docs/plano-expansao.md`.
 - [x] European option pricing: analytical Black-Scholes-Merton prices, Greeks and implied volatility
 - [x] Variance reduction: antithetic variates, control variates and randomized QMC (scrambled Sobol + Brownian bridge) with correct standard errors (`src/simulation/variance_reduction.py`)
 - [x] Report schema v2 (opt-in from Python; v1 stays the CLI default) and report plots: fan chart, loss histogram with CI bands, variance-reduction convergence, correlation heatmap
+- [x] GBM adequacy diagnostics (JB, Anderson-Darling, Ljung-Box, ARCH-LM, moments, optional Holm), calibration uncertainty of `mu`/`sigma` with risk propagation, and offline/CSV data with a hashed snapshot cache (`src/validation/diagnostics.py`, `src/calibration/uncertainty.py`, `src/calibration/{providers,cache}.py`; diagnostics/uncertainty are library only)
 - [ ] CLI subcommands (`simulate|price|risk|calibrate|diagnose|replay`) and `--config run.toml`
 - [ ] Monte Carlo European pricing compared with Black-Scholes
 - [x] Correlated multi-asset simulation: exact correlated GBM, buy-and-hold portfolio value, multi-asset calibration and CVaR contributions (`src/simulation/multi_asset.py`, `src/calibration/multi_asset.py`, `src/risk/decomposition.py`; library only, not yet in the CLI/report)
