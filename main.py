@@ -1,6 +1,7 @@
 """Analyze a selected company and simulate its price with GBM."""
 
 import argparse
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 import shutil
@@ -10,13 +11,17 @@ import sys
 # Allow `python main.py` from the repository without installing the package.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
+from app import SUBCOMMANDS
+from app.output import check_destination, free_report_path
 from calibration.cache import SnapshotCache
 from calibration.data import download_prices
 from calibration.fundamentals import download_company, format_company, normalize_ticker
 from simulation.plotting import (plot_convergence, plot_final_distribution,
                                 plot_paths)
 from simulation.report import (SimulationConfig, historical_snapshot, prices_from_snapshot,
-                              read_report, run_simulation, write_report)
+                              read_replay_settings, read_report, run_simulation,
+                              write_report)
+from simulation.report_plots import plot_variance_reduction_convergence
 
 # Requested-period label recorded for local CSV data: the whole file is the
 # sample, so the --period value is not applied (CsvPriceProvider ignores it).
@@ -181,25 +186,8 @@ def acquire_snapshot(args, parser) -> dict:
 
 def default_report_path() -> Path:
     """Choose a free implicit name without altering any previous run."""
-    preferred = Path("reports/simulation.json")
-    if not preferred.exists() and not preferred.with_suffix("").exists():
-        return preferred
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    candidate = preferred.with_name(f"simulation-{stamp}.json")
-    suffix = 1
-    while candidate.exists() or candidate.with_suffix("").exists():
-        candidate = preferred.with_name(f"simulation-{stamp}-{suffix}.json")
-        suffix += 1
-    return candidate
-
-
-def check_destination(report_path: Path) -> Path:
-    """Reject an occupied run name before acquiring data or simulating."""
-    destination = report_path.with_suffix("")
-    if destination.exists() or report_path.exists():
-        raise FileExistsError(
-            f"Execution already exists: {destination} or {report_path}. Choose another --report name.")
-    return destination
+    # The module-level ``datetime`` is passed so it can be frozen in tests.
+    return free_report_path("simulation", clock=datetime)
 
 
 def _risk_interval_lines(intervals) -> list[str]:
@@ -237,6 +225,16 @@ def format_simulation_summary(report, config, terminal_mean, terminal_std) -> st
              f"Desvio padrão dos preços finais:  {terminal_std}",
              "Validação analítica (estimativa, teoria e erros):",
              str(report["results"]["terminal"])]
+    if report.get("schema_version") == 2:
+        # Schema v2 (replayed with --replay): sampling mode and its estimator.
+        results = report["results"]
+        estimator = results["terminal_mean_estimator"]
+        se = estimator.get("standard_error")
+        lines.append(f"Amostragem (schema v2): {report['sampling']['variance_reduction']}; "
+                     f"E[S_T] ({estimator['method']}): {estimator['estimate']:.6g}"
+                     + ("" if se is None else f" (EP {se:.3g})"))
+        if "risk_intervals_omitted" in results:
+            lines.append(f"Intervalos de risco omitidos: {results['risk_intervals_omitted']}")
     if "calibration_sensitivity" in report:
         sensitivity = report["calibration_sensitivity"]
         scenarios = sensitivity["scenarios"]
@@ -288,7 +286,13 @@ def publish_run(report, paths, config, report_path, no_plot):
             matplotlib.use("Agg")
         import matplotlib.pyplot as plt
         ticker = report["historical_data"]["ticker"]
-        figures.append(plot_convergence(report["convergence"], staging / "convergence.png"))
+        if "convergence" in report:
+            figures.append(plot_convergence(report["convergence"], staging / "convergence.png"))
+        else:  # schema v2 with antithetic/qmc sampling: estimator-specific convergence
+            block = report["convergence_estimator"]
+            figures.append(plot_variance_reduction_convergence(
+                {block["variance_reduction"]: block["checkpoints"]},
+                theoretical=block["theoretical"], save_path=staging / "convergence.png"))
         figures.append(plot_paths(paths, title=f"GBM price paths: {ticker}",
                                   save_path=staging / "paths.png"))
         figures.append(plot_final_distribution(
@@ -314,8 +318,35 @@ def publish_run(report, paths, config, report_path, no_plot):
     return destination
 
 
+def _replay_v2_settings(path: Path) -> dict | None:
+    """Replay inputs of a schema v2 single-asset simulation report, or None for v1.
+
+    Flat ``--replay`` re-runs v1 unchanged and a v2 ``simulation``/
+    ``single_asset_gbm`` report with its saved ``sampling`` (written again as
+    v2). Other v2 kinds are refused in favour of ``main.py replay``.
+    Malformed files are left to ``read_report`` for its usual errors.
+    """
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    if not isinstance(raw, dict) or type(raw.get("schema_version")) is not int \
+            or raw["schema_version"] != 2:
+        return None
+    pair = (raw.get("report_kind", "simulation"), raw.get("model"))
+    if pair != ("simulation", "single_asset_gbm"):
+        raise ValueError(
+            f"--replay re-runs only single-asset simulation reports; {path} is schema v2 "
+            f"report_kind={pair[0]!r}, model={pair[1]!r}. Use: python main.py replay {path}")
+    settings = read_replay_settings(path)
+    return {**settings, "saved": raw}
+
+
 def main(argv: list[str] | None = None) -> None:
     tokens = list(sys.argv[1:] if argv is None else argv)
+    if tokens and tokens[0] in SUBCOMMANDS:
+        from app.commands import run as run_subcommand
+        return run_subcommand(tokens)
     if '--next-session' in tokens:
         from forecasting.daily import main as daily_main
         tokens.remove('--next-session')
@@ -332,7 +363,17 @@ def main(argv: list[str] | None = None) -> None:
                      "--offline/--prices-csv/--cache-dir apply only to new runs")
     if args.offline and args.cache_dir is None:
         parser.error("--offline requires --cache-dir")
+    replay_v2 = None
     if args.replay:
+        replay_v2 = _replay_v2_settings(args.replay)
+    if replay_v2 is not None:
+        saved = replay_v2["saved"]
+        snapshot = replay_v2["snapshot"]
+        config = replay_v2["config"]
+        company = saved.get("company_analysis")
+        historical_config = replay_v2["out_of_sample_config"]
+        sensitivity_config = replay_v2["sensitivity_config"]
+    elif args.replay:
         saved = read_report(args.replay)
         snapshot = saved["historical_data"]
         config = SimulationConfig(**saved["simulation"])
@@ -353,6 +394,7 @@ def main(argv: list[str] | None = None) -> None:
                 "sigma_relative_delta": saved["calibration_sensitivity"]["configuration"]["sigma_relative_delta"]}
             if "scenario_levels" in saved["calibration_sensitivity"]["configuration"]:
                 sensitivity_config["scenario_levels"] = saved["calibration_sensitivity"]["configuration"]["scenario_levels"]
+    if args.replay:
         if args.out_of_sample:
             if args.calibration_observations is None:
                 parser.error("--out-of-sample requires --calibration-observations")
@@ -405,8 +447,13 @@ def main(argv: list[str] | None = None) -> None:
         snapshot = acquire_snapshot(args, parser)
         config = SimulationConfig(args.horizon, args.steps, args.n_sims,
                                   args.seed, args.confidence)
-    report, paths = run_simulation(snapshot, config, historical_config,
-                                   sensitivity_config)
+    if replay_v2 is not None:
+        report, paths = run_simulation(snapshot, config, historical_config, sensitivity_config,
+                                       schema_version=2, sampling=replay_v2["sampling"],
+                                       run_configuration=replay_v2["run_configuration"])
+    else:
+        report, paths = run_simulation(snapshot, config, historical_config,
+                                       sensitivity_config)
     if company is not None:
         report["company_analysis"] = company
         if args.replay:
