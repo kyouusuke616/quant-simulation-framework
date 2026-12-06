@@ -166,6 +166,53 @@ def test_legacy_v2_without_report_kind_reads_as_simulation(reports, tmp_path):
     assert read_replay_settings(path)["report_kind"] == "simulation"
 
 
+@pytest.mark.parametrize("name", NAMES[1:])
+def test_missing_report_kind_rejected_for_non_legacy_reports(reports, tmp_path, name):
+    """P3-a: only single-asset GBM simulation v2 reports predate ``report_kind``.
+
+    Calibration/diagnostics also use ``single_asset_gbm``; read as legacy
+    simulation they are refused by the top-level key check instead.
+    """
+    bad = deepcopy(reports[name])
+    del bad["report_kind"]
+    assert validate(bad, SCHEMA) != []
+    path = tmp_path / "nokind.json"
+    write_report(bad, path)
+    message = "report_kind" if bad["model"] != "single_asset_gbm" else "top-level keys"
+    with pytest.raises(ValueError, match=message):
+        read_report(path)
+    with pytest.raises(ValueError, match=message):
+        read_replay_settings(path)
+
+
+def test_qmc_report_with_null_convergence_rejected(snapshot, tmp_path):
+    """P3-b: an explicit null must not match a key the replay does not produce."""
+    report = run_simulation(snapshot, SimulationConfig(horizon=0.5, steps=2, n_sims=64, seed=5),
+                            schema_version=2, sampling=SamplingConfig("qmc", 16))[0]
+    assert "convergence" not in report
+    bad = deepcopy(report)
+    bad["convergence"] = None
+    path = tmp_path / "qmc_null.json"
+    write_report(bad, path)
+    with pytest.raises(ValueError, match="convergence"):
+        read_report(path)
+
+
+def test_pricing_with_null_historical_data_rejected(tmp_path):
+    """P3-b: a pricing report without a snapshot omits historical_data; null is not absence."""
+    report = run_pricing(kind="put", strike=100.0, maturity=0.5, rate=0.03, dividend_yield=0.0,
+                         spot=95.0, sigma=0.2)
+    assert "historical_data" not in report
+    path = tmp_path / "pricing.json"
+    write_report(report, path)
+    assert read_report(path) == report
+    bad = deepcopy(report)
+    bad["historical_data"] = None
+    write_report(bad, path)
+    with pytest.raises(ValueError, match="historical_data"):
+        read_report(path)
+
+
 def test_read_replay_only_for_single_asset_simulation(reports, tmp_path):
     for name in NAMES[1:]:
         path = tmp_path / f"{name}.json"

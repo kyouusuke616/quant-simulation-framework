@@ -1002,8 +1002,13 @@ def _report_pair(report):
     """``(report_kind, model)`` of a v2 report after structural checks.
 
     A v2 report written before ``report_kind`` existed (E9.2, single-asset
-    GBM only) is read as ``"simulation"``; new reports always carry it.
+    GBM only) is read as ``"simulation"``; new reports always carry it, so a
+    missing ``report_kind`` with any other model is malformed.
     """
+    if "report_kind" not in report and report.get("model") != "single_asset_gbm":
+        raise ValueError("Malformed schema v2 report: report_kind is required for model "
+                         f"{report.get('model')!r} (only legacy single_asset_gbm reports "
+                         "may omit it).")
     kind = report.get("report_kind", "simulation")
     if kind not in REPORT_KINDS_V2:
         raise ValueError(f"Malformed schema v2 report: report_kind {kind!r} is not one of "
@@ -1049,7 +1054,7 @@ def _replay_arguments(report, pair):
         inputs = _section(report, "inputs")
         _require(inputs, (*_PRICING_INPUT_KEYS, "spot_source", "sigma_source"), "report.inputs")
         snapshot = report.get("historical_data")
-        if snapshot is not None and not isinstance(snapshot, dict):
+        if "historical_data" in report and not isinstance(snapshot, dict):
             raise ValueError("Malformed report: report.historical_data must be an object.")
         derived = {"spot": inputs["spot_source"] == "snapshot_last_close",
                    "sigma": inputs["sigma_source"] == "historical_proxy"}
@@ -1097,8 +1102,9 @@ def _read_report_v2(report):
     except (TypeError, KeyError) as exc:
         raise ValueError(f"Malformed schema v2 report: replay inputs are invalid ({exc!r}).") from exc
     for key in _V2_COMPARED[pair]:
-        saved = report.get(key, "simulation" if key == "report_kind" else None)
-        if saved != expected.get(key):
+        if key == "report_kind" and key not in report:
+            continue  # legacy single-asset GBM report (checked by _report_pair)
+        if (key in report) != (key in expected) or report.get(key) != expected.get(key):
             raise ValueError(f"Replay result mismatch in {key}: saved values differ from the reproduced run.")
     return report
 
