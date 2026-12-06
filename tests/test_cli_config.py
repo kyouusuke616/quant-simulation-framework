@@ -454,3 +454,36 @@ def test_p3_3_help_documents_override(capsys):
         main_module.main(["simulate", "--help"])
     out = " ".join(capsys.readouterr().out.split())
     assert "overridden_by_cli" in out and "--no-weights" in out and "--plot" in out
+
+
+# -- N1: a CLI sampling mode other than qmc discards the file's qmc_scrambles ---------
+
+@requires_tomllib
+@pytest.mark.parametrize("mode", ["none", "antithetic"])
+def test_n1_cli_variance_reduction_overrides_file_qmc_scrambles(csv, tmp_path, mode):
+    _write(tmp_path / "qmc.toml", '[simulate]\nticker = "AAA"\nprices_csv = "prices.csv"\n'
+                                  'variance_reduction = "qmc"\nqmc_scrambles = 4\nsteps = 2\n'
+                                  'n_sims = 8\nno_plot = true\n')
+    main_module.main(["simulate", "--config", "qmc.toml", "--variance-reduction", mode,
+                      "--report", "s.json"])
+    report = _report("s")
+    assert report["sampling"]["variance_reduction"] == mode
+    sources_of = report["run_configuration"]["sources"]
+    assert sources_of["variance_reduction"] == "cli"
+    assert sources_of["qmc_scrambles"] == OVERRIDDEN
+
+
+@requires_tomllib
+def test_n1_file_qmc_scrambles_kept_with_cli_qmc(tmp_path):
+    _write(tmp_path / "qmc.toml", '[simulate]\nqmc_scrambles = 4\n')
+    args, sources_of = _parse(["simulate", "--config", "qmc.toml", "--variance-reduction", "qmc"])
+    assert args.qmc_scrambles == 4 and sources_of["qmc_scrambles"] == "file"
+
+
+def test_n1_cli_qmc_scrambles_without_qmc_is_still_an_error(csv, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main_module.main(["simulate", "--ticker", "AAA", "--prices-csv", str(csv),
+                          "--variance-reduction", "none", "--qmc-scrambles", "4",
+                          "--report", "x.json"])
+    assert exit_info.value.code == 2
+    assert "--qmc-scrambles applies only to --variance-reduction qmc" in capsys.readouterr().err

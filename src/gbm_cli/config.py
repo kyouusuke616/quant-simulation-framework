@@ -21,7 +21,9 @@ Mutually exclusive options set from different sources resolve as "CLI
 wins": when an option of one side is active on the command line, the active
 options of the other side that came from the file are reset to their
 default and recorded as ``"overridden_by_cli"`` in ``sources`` (e.g.
-``ticker`` in the file and ``--assets`` on the command line). Conflicts
+``ticker`` in the file and ``--assets`` on the command line). Likewise a
+file ``qmc_scrambles`` is discarded when ``--variance-reduction`` is typed
+with a mode other than ``qmc``. Conflicts
 within one source remain errors of the subcommand.
 
 Reading TOML requires ``tomllib`` (Python 3.11+). On Python 3.10 the file is
@@ -182,7 +184,8 @@ def convert_value(name: str, action: argparse.Action, value: Any) -> Any:
 def resolve(args: argparse.Namespace, given: argparse.Namespace,
             parser: argparse.ArgumentParser, subcommand: str,
             subcommands: Iterable[str], exclusive: Iterable[Exclusive] = (),
-            inactive: Mapping[str, Any] | None = None) -> dict[str, Any]:
+            inactive: Mapping[str, Any] | None = None,
+            requires: Mapping[str, tuple[str, Any]] | None = None) -> dict[str, Any]:
     """Apply CLI > file > default to ``args`` and return ``run_configuration``.
 
     ``args`` is the namespace parsed with real defaults; ``given`` the one
@@ -192,6 +195,10 @@ def resolve(args: argparse.Namespace, given: argparse.Namespace,
     ``inactive`` value (e.g. ``variance_reduction = "none"``). If a side has
     an active option from the command line, the active file options of the
     other side are reset to their default with source ``"overridden_by_cli"``.
+    ``requires`` maps an option to ``(option, value)`` it applies to (e.g.
+    ``qmc_scrambles`` -> ``("variance_reduction", "qmc")``): when that option
+    is typed with another value, the dependent file value is reset the same
+    way; a dependent option typed on the command line is left to the command.
     Returns ``{"config_file", "config_sha256", "sources"}``.
     """
     actions = option_actions(parser)
@@ -230,5 +237,10 @@ def resolve(args: argparse.Namespace, given: argparse.Namespace,
                     if sources[name] == "file" and active(name):
                         setattr(args, name, actions[name].default)
                         sources[name] = OVERRIDDEN
+    for name, (owner, value) in (requires or {}).items():
+        if (name in sources and sources[name] == "file" and sources[owner] == "cli"
+                and getattr(args, owner) != value):
+            setattr(args, name, actions[name].default)
+            sources[name] = OVERRIDDEN
     return {"config_file": None if config_path is None else str(config_path),
             "config_sha256": sha, "sources": sources}

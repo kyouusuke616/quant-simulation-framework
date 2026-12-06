@@ -112,7 +112,8 @@ def _config_help(name: str) -> str:
             + " (Python 3.11+, tomllib). The command line undoes file values: negated flags "
             "(--no-holm, --plot, ...), --no-weights/--no-spot/--no-market-price; an option "
             "typed on the command line discards the file options it excludes (e.g. --assets "
-            "drops a file ticker; --vol drops vol_from_history), recorded as "
+            "drops a file ticker; --vol drops vol_from_history; --variance-reduction other "
+            "than qmc drops qmc_scrambles), recorded as "
             "'overridden_by_cli'")
 
 _DATA_EPILOG = """Price data: yfinance by default (network); --prices-csv PATH reads a local
@@ -315,6 +316,9 @@ EXCLUSIVE: dict[str, tuple[run_config.Exclusive, ...]] = {
 #: Values that do not activate an option for ``EXCLUSIVE``.
 INACTIVE = {"variance_reduction": "none"}
 
+#: Options that apply only to one value of another option (see ``resolve``).
+REQUIRES = {"qmc_scrambles": ("variance_reduction", "qmc")}
+
 
 def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentParser]]:
     """Return the subcommand parser and each subparser by name."""
@@ -345,7 +349,8 @@ def parse(tokens: list[str]) -> tuple[argparse.Namespace, argparse.ArgumentParse
     sub = subparsers[args.command]
     try:
         provenance = run_config.resolve(args, given, sub, args.command, SUBCOMMANDS,
-                                        EXCLUSIVE.get(args.command, ()), INACTIVE)
+                                        EXCLUSIVE.get(args.command, ()), INACTIVE,
+                                        REQUIRES)
     except ValueError as exc:  # unreadable files (OSError) propagate to cli()
         sub.error(str(exc))
     return args, sub, provenance
