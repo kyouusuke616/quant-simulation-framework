@@ -1,37 +1,563 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "docs/report-schema-v2.json",
-  "title": "Simulation report, schema v2",
-  "description": "JSON report written by simulation.report.run_simulation(..., schema_version=2). Units: prices in the asset currency, time in years, mu in year^-1, sigma in year^-1/2. null means undefined/not estimable or an infinite diagnostic ratio (see conventions.undefined_values); NaN/Infinity never appear (allow_nan=False). Schema v1 reports remain readable by read_report. Only the keywords type, enum, const, required, properties, additionalProperties, propertyNames, items, minItems, minimum, exclusiveMinimum, maximum, exclusiveMaximum, anyOf and $ref (local #/$defs) are used, so tests validate it without new dependencies.",
-  "type": "object",
-  "required": ["schema_version", "model", "measure", "historical_data", "last_price",
-               "parameters", "model_parameters", "simulation", "sampling", "conventions",
-               "results", "convergence_estimator", "environment"],
-  "properties": {
-    "schema_version": {"const": 2},
-    "model": {"$ref": "#/$defs/model"},
-    "measure": {"enum": ["physical", "risk_neutral"]},
-    "historical_data": {"$ref": "#/$defs/snapshot"},
-    "last_price": {"type": "number", "exclusiveMinimum": 0},
-    "parameters": {
+  "title": "Report, schema v2",
+  "description": "JSON report written by simulation.report: run_simulation(..., schema_version=2) and run_multi_asset_simulation (report_kind 'simulation'), run_pricing ('pricing'), run_calibration ('calibration') and run_diagnostics ('diagnostics'). Exactly one anyOf branch applies, selected by (report_kind, model); each branch lists its top-level keys (additionalProperties: false), mirrored by simulation.report.REPORT_V2_TOP_LEVEL_KEYS. Units: prices in the asset currency (portfolio values in the portfolio currency; all assets assumed in one currency), time in years, mu and rates in year^-1, sigma in year^-1/2. Simulation, calibration and diagnostics use the physical measure; pricing uses the risk-neutral measure and never the historical drift. null means undefined/not estimable or an infinite diagnostic ratio (see conventions.undefined_values); NaN/Infinity never appear (allow_nan=False). run_configuration (optional) records the provenance of the run options and is not compared on replay. Schema v1 reports remain readable by read_report. Only the keywords type, enum, const, required, properties, additionalProperties, propertyNames, items, minItems, minimum, exclusiveMinimum, maximum, exclusiveMaximum, anyOf, description and $ref (local #/$defs) are used, so tests validate it without new dependencies.",
+  "anyOf": [
+    {"$ref": "#/$defs/report_simulation_single_asset_gbm"},
+    {"$ref": "#/$defs/report_simulation_multi_asset_gbm"},
+    {"$ref": "#/$defs/report_pricing_black_scholes_analytic"},
+    {"$ref": "#/$defs/report_calibration_single_asset_gbm"},
+    {"$ref": "#/$defs/report_diagnostics_single_asset_gbm"}
+  ],
+  "$defs": {
+    "report_simulation_single_asset_gbm": {
       "type": "object",
-      "required": ["mu", "sigma", "trading_days_per_year", "log_return_std_ddof"],
+      "required": [
+        "schema_version",
+        "report_kind",
+        "model",
+        "measure",
+        "historical_data",
+        "last_price",
+        "parameters",
+        "model_parameters",
+        "simulation",
+        "sampling",
+        "conventions",
+        "results",
+        "convergence_estimator",
+        "environment"
+      ],
       "properties": {
-        "mu": {"type": "number"},
-        "sigma": {"type": "number", "minimum": 0},
-        "trading_days_per_year": {"const": 252},
-        "log_return_std_ddof": {"const": 1}
+        "schema_version": {"const": 2},
+        "model": {"const": "single_asset_gbm"},
+        "measure": {"const": "physical"},
+        "historical_data": {"$ref": "#/$defs/snapshot"},
+        "last_price": {"type": "number", "exclusiveMinimum": 0},
+        "parameters": {
+          "type": "object",
+          "required": ["mu", "sigma", "trading_days_per_year", "log_return_std_ddof"],
+          "properties": {
+            "mu": {"type": "number"},
+            "sigma": {"type": "number", "minimum": 0},
+            "trading_days_per_year": {"const": 252},
+            "log_return_std_ddof": {"const": 1}
+          }
+        },
+        "model_parameters": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/model"},
+          "properties": {"single_asset_gbm": {"$ref": "#/$defs/gbm_parameters"}},
+          "additionalProperties": {"type": "object", "required": ["units"]}
+        },
+        "simulation": {"$ref": "#/$defs/simulation_config"},
+        "sampling": {"$ref": "#/$defs/sampling"},
+        "conventions": {
+          "type": "object",
+          "required": ["horizon_unit", "quantile_method", "undefined_values"],
+          "properties": {"horizon_unit": {"const": "years"}}
+        },
+        "results": {
+          "type": "object",
+          "required": ["terminal", "terminal_mean_estimator", "risk"],
+          "properties": {
+            "terminal": {"type": "object", "required": ["mean", "variance", "quantiles"]},
+            "terminal_mean_estimator": {"$ref": "#/$defs/mean_estimator"},
+            "terminal_mean_confidence_interval": {
+              "type": "object",
+              "required": ["level", "unit", "method", "parameter_scope", "lower", "upper"],
+              "properties": {"lower": {"type": ["number", "null"]}, "upper": {"type": ["number", "null"]}}
+            },
+            "risk": {"$ref": "#/$defs/risk"},
+            "risk_intervals": {"$ref": "#/$defs/risk_intervals"},
+            "risk_intervals_omitted": {"type": "string"}
+          }
+        },
+        "convergence": {"type": "array", "items": {"type": "object", "required": ["n_sims", "mean"]}},
+        "convergence_estimator": {"$ref": "#/$defs/convergence_estimator"},
+        "out_of_sample": {"type": "object"},
+        "calibration_sensitivity": {"type": "object"},
+        "company_analysis": {"type": "object"},
+        "environment": {"$ref": "#/$defs/environment"},
+        "report_kind": {"const": "simulation"},
+        "run_configuration": {"$ref": "#/$defs/run_configuration"}
+      },
+      "additionalProperties": false
+    },
+    "report_simulation_multi_asset_gbm": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "report_kind",
+        "model",
+        "measure",
+        "conventions",
+        "environment",
+        "historical_data",
+        "model_parameters",
+        "simulation",
+        "sampling",
+        "portfolio",
+        "results",
+        "limitations"
+      ],
+      "properties": {
+        "schema_version": {"const": 2},
+        "environment": {"$ref": "#/$defs/environment"},
+        "run_configuration": {"$ref": "#/$defs/run_configuration"},
+        "report_kind": {"const": "simulation"},
+        "model": {"const": "multi_asset_gbm"},
+        "measure": {"const": "physical"},
+        "historical_data": {"$ref": "#/$defs/multi_asset_snapshot"},
+        "model_parameters": {
+          "type": "object",
+          "required": ["multi_asset_gbm"],
+          "properties": {"multi_asset_gbm": {"$ref": "#/$defs/multi_asset_gbm_parameters"}},
+          "additionalProperties": false
+        },
+        "simulation": {"$ref": "#/$defs/simulation_config"},
+        "sampling": {"$ref": "#/$defs/sampling"},
+        "portfolio": {
+          "type": "object",
+          "required": [
+            "kind",
+            "weights",
+            "weights_source",
+            "weights_unit",
+            "weights_sum",
+            "initial_value",
+            "initial_value_unit",
+            "quantities",
+            "rebalancing"
+          ],
+          "properties": {
+            "kind": {"const": "initial_weights"},
+            "weights": {"type": "array", "minItems": 1, "items": {"type": "number"}},
+            "weights_source": {"enum": ["user_supplied", "default_equal_weight"]},
+            "weights_sum": {"type": "number"},
+            "initial_value": {"type": "number", "exclusiveMinimum": 0},
+            "initial_value_unit": {"const": "portfolio_currency"},
+            "quantities": {"type": "array", "minItems": 1, "items": {"type": "number"}}
+          }
+        },
+        "conventions": {
+          "type": "object",
+          "required": ["horizon_unit", "quantile_method", "loss", "undefined_values"],
+          "properties": {"horizon_unit": {"const": "years"}}
+        },
+        "results": {
+          "type": "object",
+          "required": [
+            "risk",
+            "risk_units",
+            "risk_intervals",
+            "cvar_contributions",
+            "terminal_mean_by_asset"
+          ],
+          "properties": {
+            "risk": {"$ref": "#/$defs/risk"},
+            "risk_units": {
+              "type": "object",
+              "required": ["expected_price", "prob_loss", "var", "cvar"],
+              "properties": {
+                "expected_price": {"const": "portfolio_currency"},
+                "prob_loss": {"const": "probability"},
+                "var": {"const": "portfolio_currency"},
+                "cvar": {"const": "portfolio_currency"}
+              }
+            },
+            "risk_intervals": {"$ref": "#/$defs/portfolio_risk_intervals"},
+            "cvar_contributions": {
+              "type": "object",
+              "required": [
+                "tickers",
+                "contributions",
+                "unit",
+                "var",
+                "cvar",
+                "confidence",
+                "n_tail",
+                "n",
+                "sum_identity",
+                "sum_of_contributions",
+                "sum_identity_error",
+                "sum_identity_scale"
+              ],
+              "properties": {
+                "tickers": {"type": "array", "items": {"type": "string"}},
+                "contributions": {"type": "array", "minItems": 1, "items": {"type": "number"}},
+                "unit": {"const": "portfolio_currency"},
+                "var": {"type": "number"},
+                "cvar": {"type": "number"},
+                "confidence": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+                "n_tail": {"type": "integer", "minimum": 1},
+                "n": {"type": "integer", "minimum": 1},
+                "sum_identity": {"type": "string"},
+                "sum_of_contributions": {"type": "number"},
+                "sum_identity_error": {"type": "number", "minimum": 0},
+                "sum_identity_scale": {"type": "number", "minimum": 0}
+              }
+            },
+            "terminal_mean_by_asset": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "ticker",
+                  "unit",
+                  "n_sims",
+                  "estimate",
+                  "theoretical",
+                  "absolute_error",
+                  "relative_error",
+                  "standard_error"
+                ],
+                "properties": {
+                  "ticker": {"type": "string"},
+                  "unit": {"const": "asset_price_currency"},
+                  "n_sims": {"type": "integer", "minimum": 1},
+                  "estimate": {"type": "number"},
+                  "theoretical": {"type": "number"},
+                  "absolute_error": {"type": "number", "minimum": 0},
+                  "relative_error": {"type": ["number", "null"], "minimum": 0},
+                  "standard_error": {"type": ["number", "null"], "minimum": 0}
+                }
+              }
+            }
+          }
+        },
+        "limitations": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "report_pricing_black_scholes_analytic": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "report_kind",
+        "model",
+        "measure",
+        "conventions",
+        "environment",
+        "inputs",
+        "pricing_metadata",
+        "results",
+        "warnings"
+      ],
+      "properties": {
+        "schema_version": {"const": 2},
+        "environment": {"$ref": "#/$defs/environment"},
+        "run_configuration": {"$ref": "#/$defs/run_configuration"},
+        "report_kind": {"const": "pricing"},
+        "model": {"const": "black_scholes_analytic"},
+        "measure": {"const": "risk_neutral"},
+        "historical_data": {"$ref": "#/$defs/snapshot"},
+        "inputs": {
+          "type": "object",
+          "required": [
+            "option_kind",
+            "exercise",
+            "spot",
+            "spot_source",
+            "strike",
+            "maturity",
+            "rate",
+            "dividend_yield",
+            "sigma",
+            "sigma_source",
+            "sigma_estimation",
+            "market_price",
+            "units"
+          ],
+          "properties": {
+            "option_kind": {"enum": ["call", "put"]},
+            "exercise": {"const": "european"},
+            "spot": {"type": "number", "exclusiveMinimum": 0},
+            "spot_source": {"enum": ["user_supplied", "snapshot_last_close"]},
+            "strike": {"type": "number", "exclusiveMinimum": 0},
+            "maturity": {"type": "number", "minimum": 0},
+            "rate": {"type": "number"},
+            "dividend_yield": {"type": "number"},
+            "sigma": {"type": "number", "minimum": 0},
+            "sigma_source": {"enum": ["user_supplied", "historical_proxy"]},
+            "sigma_estimation": {"type": ["object", "null"]},
+            "market_price": {"type": ["number", "null"], "exclusiveMinimum": 0},
+            "units": {
+              "type": "object",
+              "required": ["spot", "strike", "maturity", "rate", "dividend_yield", "sigma"],
+              "properties": {"maturity": {"const": "years"}, "sigma": {"const": "year^-1/2"}}
+            }
+          }
+        },
+        "pricing_metadata": {
+          "type": "object",
+          "required": ["measure", "model", "dividends", "r", "q", "sigma", "sigma_source"],
+          "properties": {
+            "measure": {"const": "risk_neutral"},
+            "sigma_source": {"enum": ["user_supplied", "historical_proxy"]}
+          }
+        },
+        "conventions": {"type": "object", "required": ["measure", "historical_drift", "undefined_values"]},
+        "results": {
+          "type": "object",
+          "required": ["price", "price_unit", "greeks", "greek_units"],
+          "properties": {
+            "price": {"type": "number", "minimum": 0},
+            "price_unit": {"const": "asset_price_currency"},
+            "greeks": {
+              "type": "object",
+              "required": ["delta", "gamma", "vega", "theta", "rho"],
+              "properties": {
+                "delta": {"type": "number"},
+                "gamma": {"type": "number"},
+                "vega": {"type": "number"},
+                "theta": {"type": "number"},
+                "rho": {"type": "number"}
+              },
+              "additionalProperties": false
+            },
+            "greek_units": {"type": "object", "required": ["delta", "gamma", "vega", "theta", "rho"]},
+            "implied_volatility": {
+              "type": "object",
+              "required": ["market_price", "implied_volatility", "unit", "method"],
+              "properties": {
+                "implied_volatility": {"type": "number", "exclusiveMinimum": 0},
+                "unit": {"const": "year^-1/2"}
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "warnings": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "report_calibration_single_asset_gbm": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "report_kind",
+        "model",
+        "measure",
+        "conventions",
+        "environment",
+        "historical_data",
+        "last_price",
+        "parameters",
+        "configuration",
+        "results",
+        "warnings",
+        "notes"
+      ],
+      "properties": {
+        "schema_version": {"const": 2},
+        "environment": {"$ref": "#/$defs/environment"},
+        "run_configuration": {"$ref": "#/$defs/run_configuration"},
+        "report_kind": {"const": "calibration"},
+        "model": {"const": "single_asset_gbm"},
+        "measure": {"const": "physical"},
+        "historical_data": {"$ref": "#/$defs/snapshot"},
+        "last_price": {"type": "number", "exclusiveMinimum": 0},
+        "parameters": {"$ref": "#/$defs/gbm_calibration"},
+        "configuration": {
+          "type": "object",
+          "required": ["level", "seed"],
+          "properties": {
+            "level": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+            "seed": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        },
+        "conventions": {
+          "type": "object",
+          "required": ["returns", "trading_days_per_year", "undefined_values"],
+          "properties": {"trading_days_per_year": {"const": 252}}
+        },
+        "results": {
+          "type": "object",
+          "required": ["drift_standard_error", "sigma_chi2_interval", "sigma_block_bootstrap_interval"],
+          "properties": {
+            "drift_standard_error": {
+              "type": "object",
+              "required": ["estimand", "unit", "mu", "se_mu", "level", "interval", "warning"],
+              "properties": {
+                "unit": {"const": "year^-1"},
+                "se_mu": {"type": "number", "minimum": 0},
+                "interval": {"type": "array", "minItems": 2, "items": {"type": "number"}}
+              }
+            },
+            "sigma_chi2_interval": {
+              "type": "object",
+              "required": ["estimand", "unit", "sigma", "level", "interval", "validity"],
+              "properties": {
+                "unit": {"const": "year^-1/2"},
+                "interval": {"type": "array", "minItems": 2, "items": {"type": "number"}}
+              }
+            },
+            "sigma_block_bootstrap_interval": {
+              "type": "object",
+              "required": [
+                "estimand",
+                "unit",
+                "sigma",
+                "level",
+                "interval",
+                "block_length",
+                "replicates",
+                "seed",
+                "rng",
+                "validity"
+              ],
+              "properties": {
+                "unit": {"const": "year^-1/2"},
+                "interval": {"type": "array", "minItems": 2, "items": {"type": "number"}},
+                "seed": {"type": "integer", "minimum": 0}
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "report_diagnostics_single_asset_gbm": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "report_kind",
+        "model",
+        "measure",
+        "conventions",
+        "environment",
+        "historical_data",
+        "configuration",
+        "results",
+        "warnings"
+      ],
+      "properties": {
+        "schema_version": {"const": 2},
+        "environment": {"$ref": "#/$defs/environment"},
+        "run_configuration": {"$ref": "#/$defs/run_configuration"},
+        "report_kind": {"const": "diagnostics"},
+        "model": {"const": "single_asset_gbm"},
+        "measure": {"const": "physical"},
+        "historical_data": {"$ref": "#/$defs/snapshot"},
+        "configuration": {
+          "type": "object",
+          "required": ["alpha", "holm", "lags", "arch_lags"],
+          "properties": {
+            "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+            "holm": {"type": "boolean"},
+            "lags": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}},
+            "arch_lags": {"type": "integer", "minimum": 1}
+          },
+          "additionalProperties": false
+        },
+        "conventions": {
+          "type": "object",
+          "required": ["returns", "trading_days_per_year", "undefined_values"],
+          "properties": {"trading_days_per_year": {"const": 252}}
+        },
+        "results": {
+          "type": "object",
+          "required": ["gbm_diagnostics"],
+          "properties": {
+            "gbm_diagnostics": {
+              "type": "object",
+              "required": [
+                "method",
+                "n",
+                "alpha",
+                "units",
+                "configuration",
+                "normality",
+                "autocorrelation",
+                "heteroskedasticity",
+                "moments",
+                "tests",
+                "multiple_testing"
+              ],
+              "properties": {
+                "n": {"type": "integer", "minimum": 8},
+                "tests": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": ["name", "pvalue"],
+                    "properties": {
+                      "name": {"type": "string"},
+                      "pvalue": {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+                    }
+                  }
+                },
+                "multiple_testing": {"type": "object", "required": ["corrected", "warning", "m"]}
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "warnings": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "model": {
+      "enum": [
+        "single_asset_gbm",
+        "gbm_t_shocks",
+        "merton_jump",
+        "kou_jump",
+        "heston",
+        "garch_t",
+        "multi_asset_gbm",
+        "black_scholes_mc",
+        "black_scholes_analytic"
+      ]
+    },
+    "report_kind": {"enum": ["simulation", "pricing", "calibration", "diagnostics"]},
+    "run_configuration": {
+      "type": "object",
+      "description": "Optional provenance of the run options, stored as given and not compared on replay. Expected form (only the type is validated): {config_file: string|null, config_sha256: string|null, sources: {option: cli|file|default}}."
+    },
+    "environment": {
+      "type": "object",
+      "required": ["python", "numpy", "pandas", "scipy", "matplotlib"],
+      "additionalProperties": {"type": "string"}
+    },
+    "snapshot": {
+      "type": "object",
+      "required": [
+        "ticker",
+        "requested_period",
+        "source",
+        "price_field",
+        "interval",
+        "retrieved_at",
+        "first_date",
+        "last_date",
+        "count",
+        "sha256",
+        "observations"
+      ],
+      "properties": {
+        "count": {"type": "integer", "minimum": 3},
+        "sha256": {"type": "string"},
+        "observations": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["date", "close"],
+            "properties": {"date": {"type": "string"}, "close": {"type": "number", "exclusiveMinimum": 0}}
+          }
+        }
       }
     },
-    "model_parameters": {
-      "type": "object",
-      "propertyNames": {"$ref": "#/$defs/model"},
-      "properties": {
-        "single_asset_gbm": {"$ref": "#/$defs/gbm_parameters"}
-      },
-      "additionalProperties": {"type": "object", "required": ["units"]}
-    },
-    "simulation": {
+    "simulation_config": {
       "type": "object",
       "required": ["horizon", "steps", "n_sims", "seed", "confidence"],
       "additionalProperties": false,
@@ -45,8 +571,7 @@
     },
     "sampling": {
       "type": "object",
-      "required": ["variance_reduction", "rng", "qmc_scrambles", "discretization",
-                   "exact_on_grid", "iid"],
+      "required": ["variance_reduction", "rng", "qmc_scrambles", "discretization", "exact_on_grid", "iid"],
       "properties": {
         "variance_reduction": {"enum": ["none", "antithetic", "qmc"]},
         "rng": {"type": "string"},
@@ -58,74 +583,6 @@
         "exact_on_grid": {"type": "boolean"}
       }
     },
-    "conventions": {
-      "type": "object",
-      "required": ["horizon_unit", "quantile_method", "undefined_values"],
-      "properties": {"horizon_unit": {"const": "years"}}
-    },
-    "results": {
-      "type": "object",
-      "required": ["terminal", "terminal_mean_estimator", "risk"],
-      "properties": {
-        "terminal": {"type": "object", "required": ["mean", "variance", "quantiles"]},
-        "terminal_mean_estimator": {"$ref": "#/$defs/mean_estimator"},
-        "terminal_mean_confidence_interval": {
-          "type": "object",
-          "required": ["level", "unit", "method", "parameter_scope", "lower", "upper"],
-          "properties": {"lower": {"type": ["number", "null"]}, "upper": {"type": ["number", "null"]}}
-        },
-        "risk": {
-          "type": "object",
-          "required": ["expected_price", "prob_loss", "var", "cvar"],
-          "properties": {
-            "expected_price": {"type": "number"},
-            "prob_loss": {"type": "number", "minimum": 0, "maximum": 1},
-            "var": {"type": "number"},
-            "cvar": {"type": "number"}
-          }
-        },
-        "risk_intervals": {"$ref": "#/$defs/risk_intervals"},
-        "risk_intervals_omitted": {"type": "string"}
-      }
-    },
-    "convergence": {"type": "array", "items": {"type": "object", "required": ["n_sims", "mean"]}},
-    "convergence_estimator": {
-      "type": "object",
-      "required": ["variance_reduction", "estimator", "estimand", "unit", "theoretical", "checkpoints"],
-      "properties": {
-        "variance_reduction": {"enum": ["none", "antithetic", "qmc"]},
-        "theoretical": {"type": ["number", "null"]},
-        "checkpoints": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/checkpoint"}}
-      }
-    },
-    "out_of_sample": {"type": "object"},
-    "calibration_sensitivity": {"type": "object"},
-    "company_analysis": {"type": "object"},
-    "environment": {
-      "type": "object",
-      "required": ["python", "numpy", "pandas", "scipy", "matplotlib"],
-      "additionalProperties": {"type": "string"}
-    }
-  },
-  "additionalProperties": false,
-  "$defs": {
-    "model": {"enum": ["single_asset_gbm", "gbm_t_shocks", "merton_jump", "kou_jump",
-                       "heston", "garch_t", "multi_asset_gbm", "black_scholes_mc"]},
-    "snapshot": {
-      "type": "object",
-      "required": ["ticker", "requested_period", "source", "price_field", "interval",
-                   "retrieved_at", "first_date", "last_date", "count", "sha256", "observations"],
-      "properties": {
-        "count": {"type": "integer", "minimum": 3},
-        "sha256": {"type": "string"},
-        "observations": {
-          "type": "array", "minItems": 3,
-          "items": {"type": "object", "required": ["date", "close"],
-                    "properties": {"date": {"type": "string"},
-                                   "close": {"type": "number", "exclusiveMinimum": 0}}}
-        }
-      }
-    },
     "gbm_parameters": {
       "type": "object",
       "required": ["s0", "mu", "sigma", "units", "source"],
@@ -134,17 +591,29 @@
         "mu": {"type": "number"},
         "sigma": {"type": "number", "minimum": 0},
         "units": {
-          "type": "object", "required": ["s0", "mu", "sigma"],
-          "properties": {"s0": {"const": "asset_price_currency"}, "mu": {"const": "year^-1"},
-                         "sigma": {"const": "year^-1/2"}}
+          "type": "object",
+          "required": ["s0", "mu", "sigma"],
+          "properties": {
+            "s0": {"const": "asset_price_currency"},
+            "mu": {"const": "year^-1"},
+            "sigma": {"const": "year^-1/2"}
+          }
         },
         "source": {"enum": ["historical_calibration", "user_supplied"]}
       }
     },
     "mean_estimator": {
       "type": "object",
-      "required": ["estimand", "unit", "parameter_scope", "variance_reduction", "method",
-                   "estimate", "standard_error", "n_sims"],
+      "required": [
+        "estimand",
+        "unit",
+        "parameter_scope",
+        "variance_reduction",
+        "method",
+        "estimate",
+        "standard_error",
+        "n_sims"
+      ],
       "properties": {
         "estimate": {"type": "number"},
         "standard_error": {"type": ["number", "null"], "minimum": 0},
@@ -172,18 +641,27 @@
         "var": {"$ref": "#/$defs/interval"},
         "cvar": {"$ref": "#/$defs/interval"},
         "units": {
-          "type": "object", "required": ["prob_loss", "var", "cvar"],
-          "properties": {"prob_loss": {"const": "probability"},
-                         "var": {"const": "asset_price_currency"},
-                         "cvar": {"const": "asset_price_currency"}}
+          "type": "object",
+          "required": ["prob_loss", "var", "cvar"],
+          "properties": {
+            "prob_loss": {"const": "probability"},
+            "var": {"const": "asset_price_currency"},
+            "cvar": {"const": "asset_price_currency"}
+          }
         },
         "parameter_scope": {"type": "string"}
       }
     },
     "checkpoint": {
       "type": "object",
-      "required": ["n_units", "n_evaluations", "estimate", "standard_error",
-                   "absolute_error", "relative_error"],
+      "required": [
+        "n_units",
+        "n_evaluations",
+        "estimate",
+        "standard_error",
+        "absolute_error",
+        "relative_error"
+      ],
       "properties": {
         "n_units": {"type": "integer", "minimum": 1},
         "n_evaluations": {"type": "integer", "minimum": 1},
@@ -191,6 +669,152 @@
         "standard_error": {"type": ["number", "null"], "minimum": 0},
         "absolute_error": {"type": ["number", "null"], "minimum": 0},
         "relative_error": {"type": ["number", "null"], "minimum": 0}
+      }
+    },
+    "convergence_estimator": {
+      "type": "object",
+      "required": ["variance_reduction", "estimator", "estimand", "unit", "theoretical", "checkpoints"],
+      "properties": {
+        "variance_reduction": {"enum": ["none", "antithetic", "qmc"]},
+        "theoretical": {"type": ["number", "null"]},
+        "checkpoints": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/checkpoint"}}
+      }
+    },
+    "risk": {
+      "type": "object",
+      "required": ["expected_price", "prob_loss", "var", "cvar"],
+      "properties": {
+        "expected_price": {"type": "number"},
+        "prob_loss": {"type": "number", "minimum": 0, "maximum": 1},
+        "var": {"type": "number"},
+        "cvar": {"type": "number"}
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "required": ["estimate", "theoretical", "absolute_error", "relative_error"],
+      "properties": {
+        "estimate": {"type": ["number", "null"]},
+        "theoretical": {"type": "number"},
+        "absolute_error": {"type": ["number", "null"], "minimum": 0},
+        "relative_error": {"type": ["number", "null"], "minimum": 0}
+      }
+    },
+    "gbm_calibration": {
+      "type": "object",
+      "required": [
+        "mu",
+        "sigma",
+        "units",
+        "source",
+        "trading_days_per_year",
+        "log_return_std_ddof",
+        "n_returns"
+      ],
+      "properties": {
+        "mu": {"type": "number"},
+        "sigma": {"type": "number", "minimum": 0},
+        "units": {
+          "type": "object",
+          "required": ["mu", "sigma"],
+          "properties": {"mu": {"const": "year^-1"}, "sigma": {"const": "year^-1/2"}}
+        },
+        "source": {"const": "historical_calibration"},
+        "trading_days_per_year": {"const": 252},
+        "log_return_std_ddof": {"const": 1},
+        "n_returns": {"type": "integer", "minimum": 2}
+      }
+    },
+    "multi_asset_snapshot": {
+      "type": "object",
+      "required": ["tickers", "assets"],
+      "properties": {
+        "tickers": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "assets": {"type": "object", "additionalProperties": {"$ref": "#/$defs/snapshot"}}
+      },
+      "additionalProperties": false
+    },
+    "multi_asset_gbm_parameters": {
+      "type": "object",
+      "required": [
+        "tickers",
+        "s0",
+        "s0_date",
+        "mu",
+        "sigma",
+        "correlation",
+        "factorization",
+        "units",
+        "source",
+        "correlation_source",
+        "trading_days_per_year",
+        "log_return_std_ddof",
+        "n_returns",
+        "alignment"
+      ],
+      "properties": {
+        "tickers": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "s0": {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": 0}},
+        "s0_date": {"type": "string"},
+        "mu": {"type": "array", "minItems": 1, "items": {"type": "number"}},
+        "sigma": {"type": "array", "minItems": 1, "items": {"type": "number", "minimum": 0}},
+        "correlation": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "number", "minimum": -1, "maximum": 1}
+          }
+        },
+        "factorization": {"enum": ["cholesky", "eigh_clipped"]},
+        "units": {
+          "type": "object",
+          "required": ["s0", "mu", "sigma", "correlation"],
+          "properties": {
+            "s0": {"const": "asset_price_currency"},
+            "mu": {"const": "year^-1"},
+            "sigma": {"const": "year^-1/2"},
+            "correlation": {"const": "dimensionless"}
+          }
+        },
+        "source": {"const": "historical_calibration"},
+        "correlation_source": {"const": "historical_sample"},
+        "correlation_shrinkage": {"type": "null"},
+        "trading_days_per_year": {"const": 252},
+        "log_return_std_ddof": {"const": 1},
+        "n_returns": {"type": "integer", "minimum": 2},
+        "alignment": {
+          "type": "object",
+          "required": ["common_dates", "dropped_dates", "forward_fill", "first_date", "last_date", "method"],
+          "properties": {
+            "common_dates": {"type": "integer", "minimum": 3},
+            "dropped_dates": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+            "forward_fill": {"const": false},
+            "method": {"const": "inner_join_common_dates"}
+          }
+        }
+      }
+    },
+    "portfolio_risk_intervals": {
+      "type": "object",
+      "required": ["interval_kind", "level", "prob_loss", "var", "cvar", "units", "parameter_scope"],
+      "properties": {
+        "interval_kind": {"const": "monte_carlo_estimator"},
+        "level": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+        "prob_loss": {"$ref": "#/$defs/interval"},
+        "var": {"$ref": "#/$defs/interval"},
+        "cvar": {"$ref": "#/$defs/interval"},
+        "units": {
+          "type": "object",
+          "required": ["prob_loss", "var", "cvar"],
+          "properties": {
+            "prob_loss": {"const": "probability"},
+            "var": {"const": "portfolio_currency"},
+            "cvar": {"const": "portfolio_currency"}
+          }
+        },
+        "parameter_scope": {"const": "fixed_calibrated_multi_asset_gbm_parameters"}
       }
     }
   }

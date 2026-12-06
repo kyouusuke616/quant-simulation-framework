@@ -11,7 +11,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from simulation.report import (REPORT_V2_TOP_LEVEL_KEYS, SamplingConfig, SimulationConfig,
+from simulation.report import (REPORT_V2_SCHEMA_BRANCHES, REPORT_V2_TOP_LEVEL_KEYS,
+                               SamplingConfig, SimulationConfig,
                                historical_snapshot,
                                json_safe_ratio, read_replay, read_replay_settings,
                                read_report, run_simulation, write_report)
@@ -481,15 +482,23 @@ def test_v2_extra_top_level_key_rejected(saved_v1, tmp_path):
 
 
 def test_top_level_key_constant_matches_schema():
-    assert REPORT_V2_TOP_LEVEL_KEYS == frozenset(SCHEMA["properties"])
-    assert SCHEMA["additionalProperties"] is False
+    """One anyOf branch per (report_kind, model); its properties mirror the code constant."""
+    assert set(REPORT_V2_TOP_LEVEL_KEYS) == set(REPORT_V2_SCHEMA_BRANCHES)
+    assert [branch["$ref"] for branch in SCHEMA["anyOf"]] == \
+        [f"#/$defs/{name}" for name in REPORT_V2_SCHEMA_BRANCHES.values()]
+    for pair, keys in REPORT_V2_TOP_LEVEL_KEYS.items():
+        branch = SCHEMA["$defs"][REPORT_V2_SCHEMA_BRANCHES[pair]]
+        assert keys == frozenset(branch["properties"]), pair
+        assert branch["additionalProperties"] is False
+        assert branch["properties"]["report_kind"] == {"const": pair[0]}
+        assert branch["properties"]["model"] == {"const": pair[1]}
 
 
 def test_schema_variance_reduction_enum_matches_code(saved_v1):
     """'control' is an estimator, not a sampling mode: neither code nor schema accept it."""
     expected = ["none", "antithetic", "qmc"]
-    assert SCHEMA["properties"]["sampling"]["properties"]["variance_reduction"]["enum"] == expected
-    assert SCHEMA["properties"]["convergence_estimator"]["properties"][
+    assert SCHEMA["$defs"]["sampling"]["properties"]["variance_reduction"]["enum"] == expected
+    assert SCHEMA["$defs"]["convergence_estimator"]["properties"][
         "variance_reduction"]["enum"] == expected
     report, _ = _v2(saved_v1, "none")
     report["sampling"]["variance_reduction"] = "control"

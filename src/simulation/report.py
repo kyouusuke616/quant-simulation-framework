@@ -1,19 +1,58 @@
-"""JSON simulation records with historical snapshots for offline replay."""
+"""JSON reports with historical snapshots for offline replay.
+
+Schema v1 (``run_simulation`` default) is the original single-asset GBM
+record. Schema v2 (``docs/report-schema-v2.json``) adds a required
+``report_kind``:
+
+* ``"simulation"``: ``run_simulation(..., schema_version=2)`` (single-asset
+  GBM, physical measure) and ``run_multi_asset_simulation`` (correlated
+  multi-asset GBM and a buy-and-hold portfolio, physical measure);
+* ``"pricing"``: ``run_pricing`` (analytic Black-Scholes-Merton, risk-neutral
+  measure; the historical drift is never used);
+* ``"calibration"``: ``run_calibration`` (GBM parameters and their sampling
+  uncertainty, E7.2);
+* ``"diagnostics"``: ``run_diagnostics`` (GBM adequacy tests on daily log
+  returns, E7.1).
+
+This module only orchestrates, serializes and replays the reviewed library
+functions; it adds no quantitative method. Every v2 builder accepts an
+optional ``run_configuration`` object (provenance of the options, e.g.
+CLI > file > default), stored as given and not compared on replay.
+``read_report`` replays every kind offline and compares its result sections
+exactly.
+"""
 
 from dataclasses import asdict, dataclass, fields
 from hashlib import sha256
 from importlib.metadata import version
 import json
+from numbers import Integral, Real
 from pathlib import Path
 import platform
 from statistics import NormalDist
+import warnings
 
 import numpy as np
 import pandas as pd
 
-from calibration.estimation import TRADING_DAYS, estimate_gbm_params
+from calibration.estimation import TRADING_DAYS, estimate_gbm_params, log_returns
+from calibration.multi_asset import align_prices, estimate_multi_asset_gbm
 from calibration.prices import validate_prices
+from calibration.uncertainty import (
+    drift_standard_error,
+    sigma_block_bootstrap_interval,
+    sigma_chi2_interval,
+)
+from pricing.black_scholes import (
+    GREEK_UNITS,
+    bs_greeks,
+    bs_price,
+    implied_volatility,
+    pricing_metadata,
+)
+from risk.decomposition import portfolio_cvar_contributions
 from simulation.gbm import simulate_gbm
+from simulation.multi_asset import MultiAssetGbmSimulator, portfolio_paths
 from simulation.variance_reduction import (
     QMC_RNG_CONVENTION,
     antithetic_mean,
@@ -38,6 +77,7 @@ from validation.statistics import (
 )
 from validation.out_of_sample import evaluate_out_of_sample
 from validation.calibration_sensitivity import calibration_sensitivity
+from validation.diagnostics import gbm_diagnostics
 
 
 @dataclass(frozen=True)
@@ -62,19 +102,45 @@ class SimulationConfig:
 #: Schema versions ``read_report`` accepts. ``run_simulation`` writes v1 by
 #: default (unchanged CLI output until E9.1); ``schema_version=2`` opts in.
 SUPPORTED_SCHEMA_VERSIONS = (1, 2)
-#: Models named by schema v2 (``docs/report-schema-v2.json``). Only
-#: ``single_asset_gbm`` has a report builder and offline replay so far; the
-#: other names reserve the vocabulary for epics integrated later.
+#: ``report_kind`` of a schema v2 report (required top-level field). A v1
+#: report is implicitly ``"simulation"``.
+REPORT_KINDS_V2 = ("simulation", "pricing", "calibration", "diagnostics")
+#: Models named by schema v2 (``docs/report-schema-v2.json``). Only the pairs
+#: in ``REPORT_V2_TOP_LEVEL_KEYS`` have a report builder and offline replay;
+#: the other names reserve the vocabulary for epics integrated later.
 REPORT_MODELS_V2 = ("single_asset_gbm", "gbm_t_shocks", "merton_jump", "kou_jump",
-                    "heston", "garch_t", "multi_asset_gbm", "black_scholes_mc")
-REPLAYABLE_MODELS_V2 = ("single_asset_gbm",)
-#: Top-level keys allowed by schema v2; must equal the ``properties`` of
-#: ``docs/report-schema-v2.json`` (``additionalProperties: false``).
-REPORT_V2_TOP_LEVEL_KEYS = frozenset({
-    "schema_version", "model", "measure", "historical_data", "last_price", "parameters",
-    "model_parameters", "simulation", "sampling", "conventions", "results", "convergence",
-    "convergence_estimator", "out_of_sample", "calibration_sensitivity", "company_analysis",
-    "environment"})
+                    "heston", "garch_t", "multi_asset_gbm", "black_scholes_mc",
+                    "black_scholes_analytic")
+_COMMON_V2_KEYS = frozenset({"schema_version", "report_kind", "model", "measure",
+                             "historical_data", "conventions", "environment",
+                             "run_configuration"})
+#: Allowed top-level keys of each replayable ``(report_kind, model)`` pair.
+#: Each entry must equal the ``properties`` of the schema branch named in
+#: ``REPORT_V2_SCHEMA_BRANCHES`` (``additionalProperties: false``).
+REPORT_V2_TOP_LEVEL_KEYS: dict[tuple[str, str], frozenset[str]] = {
+    ("simulation", "single_asset_gbm"): _COMMON_V2_KEYS | {
+        "last_price", "parameters", "model_parameters", "simulation", "sampling",
+        "results", "convergence", "convergence_estimator", "out_of_sample",
+        "calibration_sensitivity", "company_analysis"},
+    ("simulation", "multi_asset_gbm"): _COMMON_V2_KEYS | {
+        "model_parameters", "simulation", "sampling", "portfolio", "results",
+        "limitations"},
+    ("pricing", "black_scholes_analytic"): _COMMON_V2_KEYS | {
+        "inputs", "pricing_metadata", "results", "warnings"},
+    ("calibration", "single_asset_gbm"): _COMMON_V2_KEYS | {
+        "last_price", "parameters", "configuration", "results", "warnings", "notes"},
+    ("diagnostics", "single_asset_gbm"): _COMMON_V2_KEYS | {
+        "configuration", "results", "warnings"},
+}
+#: ``$defs`` name of the schema branch (one ``anyOf`` entry) of each pair.
+REPORT_V2_SCHEMA_BRANCHES = {
+    ("simulation", "single_asset_gbm"): "report_simulation_single_asset_gbm",
+    ("simulation", "multi_asset_gbm"): "report_simulation_multi_asset_gbm",
+    ("pricing", "black_scholes_analytic"): "report_pricing_black_scholes_analytic",
+    ("calibration", "single_asset_gbm"): "report_calibration_single_asset_gbm",
+    ("diagnostics", "single_asset_gbm"): "report_diagnostics_single_asset_gbm",
+}
+REPLAYABLE_MODELS_V2 = tuple(dict.fromkeys(model for _, model in REPORT_V2_TOP_LEVEL_KEYS))
 _PLAIN_RNG = "NumPy default_rng/PCG64"
 _PARAMETER_SCOPE = "fixed_calibrated_gbm_parameters"
 _PRICE_UNIT = "asset_price_currency"
@@ -296,7 +362,36 @@ def _environment():
                ("numpy", "pandas", "scipy", "matplotlib", "yfinance")}}
 
 
-def _run_simulation_v2(snapshot, config, out_of_sample_config, sensitivity_config, sampling):
+def _run_configuration(run_configuration):
+    """JSON-safe copy of the optional ``run_configuration`` object (or None).
+
+    Only the type is validated (a JSON object). It records the provenance of
+    the run options, typically ``{"config_file": str|None, "config_sha256":
+    str|None, "sources": {option: "cli"|"file"|"default"}}``; it is preserved
+    on replay but never compared.
+    """
+    if run_configuration is None:
+        return None
+    if not isinstance(run_configuration, dict):
+        raise ValueError("run_configuration must be a JSON object (dict) or None.")
+    try:
+        return json.loads(json.dumps(run_configuration, allow_nan=False))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"run_configuration is not JSON-safe: {exc}") from exc
+
+
+def _finish_v2(report, run_configuration):
+    """Attach environment/run_configuration and enforce ``allow_nan=False``."""
+    report["environment"] = _environment()
+    copy = _run_configuration(run_configuration)
+    if copy is not None:
+        report["run_configuration"] = copy
+    json.dumps(report, allow_nan=False)
+    return report
+
+
+def _run_simulation_v2(snapshot, config, out_of_sample_config, sensitivity_config, sampling,
+                       run_configuration=None):
     """Schema v2 single-asset GBM report (physical measure P)."""
     if sampling is None:
         sampling = SamplingConfig()
@@ -325,7 +420,8 @@ def _run_simulation_v2(snapshot, config, out_of_sample_config, sensitivity_confi
     parameters = {"mu": mu, "sigma": sigma, "trading_days_per_year": TRADING_DAYS,
                   "log_return_std_ddof": 1}
     report = {
-        "schema_version": 2, "model": "single_asset_gbm", "measure": "physical",
+        "schema_version": 2, "report_kind": "simulation", "model": "single_asset_gbm",
+        "measure": "physical",
         "historical_data": snapshot, "last_price": s0,
         "parameters": parameters,
         "model_parameters": {"single_asset_gbm": {
@@ -346,33 +442,35 @@ def _run_simulation_v2(snapshot, config, out_of_sample_config, sensitivity_confi
                             "sigma*sqrt(T)=0), always with a note where applicable")},
         "results": results,
         "convergence_estimator": _convergence_estimator(terminal, sampling, theory["mean"]),
-        "environment": _environment(),
     }
     if mode == "none":
         # Same i.i.d. prefix analysis as v1; its reference SE assumes i.i.d. draws.
         report["convergence"] = convergence_analysis(terminal, theory)
     _diagnostics(report, prices, snapshot, s0, mu, sigma, config,
                  out_of_sample_config, sensitivity_config)
-    json.dumps(report, allow_nan=False)
-    return report, paths
+    return _finish_v2(report, run_configuration), paths
 
 
 def run_simulation(snapshot, config, out_of_sample_config=None, sensitivity_config=None,
-                   *, schema_version=1, sampling=None):
+                   *, schema_version=1, sampling=None, run_configuration=None):
     """Return a deterministic, JSON-safe report and its simulated paths.
 
     ``schema_version=1`` (default) keeps the published v1 report unchanged.
-    ``schema_version=2`` adds ``measure``, ``model_parameters``, ``sampling``
-    (with ``sampling=SamplingConfig(...)``), estimator-specific terminal-mean
+    ``schema_version=2`` writes ``report_kind: "simulation"`` and adds
+    ``measure``, ``model_parameters``, ``sampling`` (with
+    ``sampling=SamplingConfig(...)``), estimator-specific terminal-mean
     results and convergence; see ``docs/report-schema-v2.json``.
+    ``run_configuration`` (a JSON object, v2 only) is stored as given.
     """
     if schema_version == 2:
         return _run_simulation_v2(snapshot, config, out_of_sample_config,
-                                  sensitivity_config, sampling)
+                                  sensitivity_config, sampling, run_configuration)
     if schema_version != 1:
         raise ValueError(f"schema_version must be one of {SUPPORTED_SCHEMA_VERSIONS}.")
     if sampling is not None:
         raise ValueError("sampling requires schema_version=2.")
+    if run_configuration is not None:
+        raise ValueError("run_configuration requires schema_version=2.")
     prices = prices_from_snapshot(snapshot)
     mu, sigma = estimate_gbm_params(prices)
     s0 = float(prices.iloc[-1])
@@ -421,6 +519,347 @@ def run_simulation(snapshot, config, out_of_sample_config=None, sensitivity_conf
     return report, paths
 
 
+# ---------------------------------------------------------------------------
+# Schema v2 builders of the other report kinds (E9.1). Orchestration only.
+
+_GBM_UNITS = {"mu": "year^-1", "sigma": "year^-1/2"}
+_MU_DEFINITION = "price drift, E[S_T] = s0*exp(mu*T); historical, not risk-neutral"
+_PORTFOLIO_UNIT = "portfolio_currency"
+_UNDEFINED_VALUES = "null: undefined or not estimable (e.g. N=1 standard error), with a note where applicable"
+_EQUAL_WEIGHTS = "default_equal_weight"
+
+
+def _gbm_parameters_block(prices):
+    """Single-asset GBM calibration of ``estimate_gbm_params`` with its units."""
+    mu, sigma = estimate_gbm_params(prices)
+    return {"mu": mu, "sigma": sigma, "units": dict(_GBM_UNITS),
+            "source": "historical_calibration", "mu_definition": _MU_DEFINITION,
+            "trading_days_per_year": TRADING_DAYS, "log_return_std_ddof": 1,
+            "n_returns": int(len(prices) - 1)}
+
+
+def _daily_log_returns(prices):
+    return np.asarray(log_returns(prices), dtype=np.float64)
+
+
+def _snapshot_conventions():
+    return {"returns": "daily log returns ln(S_t/S_{t-1}) of the snapshot's adjusted closes",
+            "trading_days_per_year": TRADING_DAYS, "undefined_values": _UNDEFINED_VALUES}
+
+
+def _initial_weights(weights, n_assets):
+    """Validated initial weights (list of floats) and their source."""
+    if weights is None:
+        return [1.0 / n_assets] * n_assets, _EQUAL_WEIGHTS
+    if isinstance(weights, (str, bytes, dict)):
+        raise ValueError("weights must be a sequence of real numbers.")
+    try:
+        values = list(weights)
+    except TypeError as exc:
+        raise ValueError("weights must be a sequence of real numbers.") from exc
+    if len(values) != n_assets:
+        raise ValueError(f"weights has {len(values)} entries; expected {n_assets} (one per ticker).")
+    for value in values:
+        if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real) \
+                or not np.isfinite(value):
+            raise ValueError("weights must be finite real numbers (bool rejected).")
+    return [float(value) for value in values], "user_supplied"
+
+
+def run_multi_asset_simulation(multi_snapshot, config, *, weights=None, run_configuration=None):
+    """Schema v2 correlated multi-asset GBM report (E6, physical measure P).
+
+    ``multi_snapshot`` comes from ``calibration.data.multi_asset_snapshot``.
+    Prices are aligned by inner join on common dates (no forward-fill; the
+    dropped observations per ticker are recorded) and calibrated by
+    ``estimate_multi_asset_gbm`` (sample correlation, no shrinkage). ``s0``
+    is the close of each asset on the last common date. Paths come from
+    ``MultiAssetGbmSimulator`` (exact lognormal increments, one PCG64 stream
+    seeded with ``config.seed``; it checks its memory budget before
+    allocating ``8 (steps + 1) n_sims n_assets`` bytes). The portfolio is
+    buy-and-hold with ``kind="initial_weights"`` and ``initial_value=1.0``
+    (``weights`` are fractions of the initial value summing to 1; default
+    equal weights). Results: ``risk_summary`` of the portfolio values, i.i.d.
+    Monte Carlo ``risk_intervals`` of the portfolio, per-asset CVaR
+    contributions (``portfolio_cvar_contributions``) and the per-asset
+    terminal mean against ``s0*exp(mu*T)``. All assets are treated as being
+    in the same currency (no FX conversion).
+
+    Returns ``(report, asset_paths, portfolio_values)`` with shapes
+    ``(steps + 1, n_sims, n_assets)`` and ``(steps + 1, n_sims)``.
+    """
+    from calibration.data import prices_from_multi_asset_snapshot
+
+    if not isinstance(config, SimulationConfig):
+        raise ValueError("config must be a SimulationConfig.")
+    prices = prices_from_multi_asset_snapshot(multi_snapshot)
+    frame, alignment = align_prices(prices)
+    estimate = estimate_multi_asset_gbm(prices)
+    tickers = list(estimate["tickers"])
+    if tickers != [str(column) for column in frame.columns]:  # pragma: no cover - same order
+        raise ValueError("ticker order of the alignment and the calibration differ.")
+    s0 = frame.iloc[-1].to_numpy(dtype=np.float64)
+    mu, sigma = estimate["mu"], estimate["sigma"]
+    weight_list, weights_source = _initial_weights(weights, len(tickers))
+    simulator = MultiAssetGbmSimulator(s0, config.horizon, config.steps, config.n_sims,
+                                       config.seed, mu=mu, sigma=sigma,
+                                       correlation=estimate["correlation"])
+    asset_paths = simulator.generate_paths()
+    values = portfolio_paths(asset_paths, weight_list, "initial_weights", initial_value=1.0)
+    v0 = float(values[0, 0])
+    contributions = portfolio_cvar_contributions(asset_paths, weight_list, "initial_weights",
+                                                 config.confidence, initial_value=1.0)
+    intervals = risk_intervals(values[-1], v0, config.confidence)
+    intervals["units"] = {"prob_loss": "probability", "var": _PORTFOLIO_UNIT,
+                          "cvar": _PORTFOLIO_UNIT}
+    intervals["parameter_scope"] = "fixed_calibrated_multi_asset_gbm_parameters"
+    by_asset = []
+    for index, ticker in enumerate(tickers):
+        terminal = asset_paths[-1, :, index]
+        theory = terminal_theory(float(s0[index]), float(mu[index]), float(sigma[index]),
+                                 config.horizon)
+        comparison = compare_terminal(terminal, theory)["mean"]
+        by_asset.append({"ticker": ticker, "unit": _PRICE_UNIT, "n_sims": int(terminal.size),
+                         "estimand": "E[S_T] = s0*exp(mu*T)",
+                         **comparison,
+                         "standard_error": mean_estimator(terminal)["standard_error"]})
+    cvar = contributions["cvar"]
+    results = {
+        "risk": risk_summary(values, config.confidence),
+        "risk_units": {"expected_price": _PORTFOLIO_UNIT, "prob_loss": "probability",
+                       "var": _PORTFOLIO_UNIT, "cvar": _PORTFOLIO_UNIT},
+        "risk_intervals": intervals,
+        "cvar_contributions": {
+            "tickers": tickers,
+            "contributions": contributions["contributions"],
+            "unit": _PORTFOLIO_UNIT,
+            "definition": "C_i = mean(L_i | L >= VaR), L_i = q_i (S_i0 - S_iT), L = V0 - V_T (ties included)",
+            "var": contributions["var"], "cvar": cvar,
+            "confidence": contributions["confidence"],
+            "n_tail": contributions["n_tail"], "n": contributions["n"],
+            "sum_identity": "sum_i C_i = CVaR (algebraic; equal up to floating-point rounding)",
+            "sum_of_contributions": float(np.sum(contributions["contributions"])),
+            "sum_identity_error": contributions["sum_identity_error"],
+            "sum_identity_scale": contributions["sum_identity_scale"],
+        },
+        "terminal_mean_by_asset": by_asset,
+    }
+    report = {
+        "schema_version": 2, "report_kind": "simulation", "model": "multi_asset_gbm",
+        "measure": "physical",
+        "historical_data": multi_snapshot,
+        "model_parameters": {"multi_asset_gbm": {
+            "tickers": tickers,
+            "s0": [float(x) for x in s0],
+            "s0_date": alignment["last_date"],
+            "mu": [float(x) for x in mu],
+            "sigma": [float(x) for x in sigma],
+            "correlation": [[float(x) for x in row] for row in estimate["correlation"]],
+            "factorization": simulator.factorization,
+            "units": {"s0": _PRICE_UNIT, "mu": "year^-1", "sigma": "year^-1/2",
+                      "correlation": "dimensionless"},
+            "source": "historical_calibration",
+            "correlation_source": "historical_sample",
+            "correlation_shrinkage": None,
+            "mu_definition": _MU_DEFINITION,
+            "trading_days_per_year": TRADING_DAYS, "log_return_std_ddof": 1,
+            "n_returns": estimate["n_returns"],
+            "alignment": {**alignment, "method": "inner_join_common_dates"}}},
+        "simulation": asdict(config),
+        "sampling": _sampling_block(SamplingConfig(), config.n_sims),
+        "portfolio": {
+            "kind": "initial_weights", "weights": weight_list,
+            "weights_source": weights_source,
+            "weights_unit": "fraction of the initial portfolio value",
+            "weights_sum": float(sum(weight_list)),
+            "initial_value": v0, "initial_value_unit": _PORTFOLIO_UNIT,
+            "quantities": contributions["quantities"],
+            "quantities_unit": "units of each asset per portfolio",
+            "rebalancing": "none (buy-and-hold)"},
+        "conventions": {"horizon_unit": "years", "quantile_method": "linear",
+                        "loss": "V0 - V_T in portfolio currency (negative = gain)",
+                        "path_shape": "(steps + 1, n_sims, n_assets); portfolio (steps + 1, n_sims)",
+                        "undefined_values": _UNDEFINED_VALUES},
+        "results": results,
+        "limitations": [
+            "All assets are treated as being in the same currency; no FX conversion is applied.",
+            "Sample correlation of daily log returns on common dates, without shrinkage.",
+            "Historical drift (physical measure P), not a risk-neutral drift; scenarios are not forecasts.",
+            "Risk intervals cover only Monte Carlo error with fixed calibrated parameters, not calibration uncertainty.",
+            "CVaR contributions are tail conditional expectations with ties included; with atoms at the VaR they are not necessarily Euler derivatives.",
+        ],
+    }
+    return _finish_v2(report, run_configuration), asset_paths, values
+
+
+_PRICING_INPUT_KEYS = ("option_kind", "spot", "strike", "maturity", "rate", "dividend_yield",
+                       "sigma", "market_price")
+
+
+def run_pricing(*, kind, strike, maturity, rate, dividend_yield, spot=None, sigma=None,
+                snapshot=None, market_price=None, run_configuration=None):
+    """Schema v2 analytic Black-Scholes-Merton report (E3.1/E3.2, measure Q).
+
+    ``sigma`` (year^-1/2) is either supplied (``sigma_source:
+    "user_supplied"``) or, when ``sigma is None``, the historical volatility
+    ``estimate_gbm_params(prices)[1]`` of ``snapshot`` (``"historical_proxy"``,
+    with an explicit warning: historical volatility under P is not implied
+    volatility under Q). Without both, ``ValueError``. The historical drift
+    ``mu`` is never used: the drift is ``rate - dividend_yield``. ``spot``
+    defaults to the snapshot's last close and is required without a
+    snapshot. ``maturity`` in years, ``rate`` and ``dividend_yield``
+    continuous in year^-1. With ``market_price`` the implied volatility is
+    added (prices outside the strict no-arbitrage bounds raise
+    ``ValueError``). Replay recomputes everything deterministically.
+    """
+    scalars = {"strike": strike, "maturity": maturity, "rate": rate,
+               "dividend_yield": dividend_yield, "spot": spot, "sigma": sigma,
+               "market_price": market_price}
+    for name, value in scalars.items():
+        if value is not None and (isinstance(value, (bool, np.bool_))
+                                  or not isinstance(value, Real)):
+            raise ValueError(f"{name} must be a real scalar (bool rejected).")
+    prices = None
+    if snapshot is not None:
+        prices = prices_from_snapshot(snapshot)
+    if sigma is None and prices is None:
+        raise ValueError("sigma is required unless a snapshot provides a historical proxy.")
+    if spot is None and prices is None:
+        raise ValueError("spot is required without a snapshot.")
+    warnings_list = []
+    sigma_estimation = None
+    if sigma is None:
+        block = _gbm_parameters_block(prices)
+        sigma, sigma_source = block["sigma"], "historical_proxy"
+        sigma_estimation = {key: block[key] for key in
+                            ("trading_days_per_year", "log_return_std_ddof", "n_returns")}
+        sigma_estimation["method"] = "sqrt(252) * std(daily log returns, ddof=1) of the snapshot"
+        warnings_list.append(
+            "sigma is the historical volatility of the snapshot (physical measure P) used as a "
+            "proxy for the implied volatility under the risk-neutral measure Q; historical "
+            "volatility is not implied volatility, so the price is not a market-consistent value.")
+    else:
+        sigma_source = "user_supplied"
+    if spot is None:
+        spot, spot_source = float(prices.iloc[-1]), "snapshot_last_close"
+    else:
+        spot_source = "user_supplied"
+    price = bs_price(spot, strike, maturity, rate, dividend_yield, sigma, kind)
+    greeks = bs_greeks(spot, strike, maturity, rate, dividend_yield, sigma, kind)
+    metadata = pricing_metadata(rate, dividend_yield, sigma, sigma_source)
+    results = {"price": price, "price_unit": _PRICE_UNIT,
+               "greeks": {name: greeks[name] for name in GREEK_UNITS},
+               "greek_units": dict(GREEK_UNITS)}
+    if market_price is not None:
+        implied = implied_volatility(market_price, spot, strike, maturity, rate,
+                                     dividend_yield, kind)
+        results["implied_volatility"] = {
+            "market_price": float(market_price), "market_price_unit": _PRICE_UNIT,
+            "implied_volatility": implied, "unit": "year^-1/2",
+            "method": "Brent root of bs_price(sigma) = market_price, bracket [1e-6, 5.0]",
+            "note": "implied volatility under Q from one quoted price; not comparable to the historical sigma under P"}
+    report = {
+        "schema_version": 2, "report_kind": "pricing", "model": "black_scholes_analytic",
+        "measure": "risk_neutral",
+        "inputs": {"option_kind": kind, "exercise": "european",
+                   "spot": float(spot), "spot_source": spot_source,
+                   "strike": float(strike), "maturity": float(maturity),
+                   "rate": float(rate), "dividend_yield": float(dividend_yield),
+                   "sigma": float(sigma), "sigma_source": sigma_source,
+                   "sigma_estimation": sigma_estimation,
+                   "market_price": None if market_price is None else float(market_price),
+                   "units": {"spot": _PRICE_UNIT, "strike": _PRICE_UNIT, "maturity": "years",
+                             "rate": "year^-1 (continuous)",
+                             "dividend_yield": "year^-1 (continuous)",
+                             "sigma": "year^-1/2", "market_price": _PRICE_UNIT}},
+        "pricing_metadata": metadata,
+        "conventions": {"measure": "risk_neutral, drift = rate - dividend_yield",
+                        "historical_drift": "never used for pricing",
+                        "dividends": "continuous_yield",
+                        "undefined_values": _UNDEFINED_VALUES},
+        "results": results,
+        "warnings": warnings_list,
+    }
+    if snapshot is not None:
+        report["historical_data"] = snapshot
+    return _finish_v2(report, run_configuration)
+
+
+def run_calibration(snapshot, *, level=0.95, seed=42, run_configuration=None):
+    """Schema v2 GBM calibration report with parameter uncertainty (E7.2).
+
+    GBM ``mu`` (year^-1, price drift) and ``sigma`` (year^-1/2) from
+    ``estimate_gbm_params``; on the daily log returns, at ``level``:
+    ``drift_standard_error``, ``sigma_chi2_interval`` and
+    ``sigma_block_bootstrap_interval`` (seed ``seed``, default replicates
+    and block length of that function; requires at least 10 returns). The
+    functions' warnings (drift SE, validity, RuntimeWarnings) are recorded.
+    These intervals quantify calibration uncertainty only, not Monte Carlo
+    or model error. Replay is deterministic.
+    """
+    if isinstance(seed, (bool, np.bool_)) or not isinstance(seed, Integral) or seed < 0:
+        raise ValueError("seed must be a nonnegative integer.")
+    prices = prices_from_snapshot(snapshot)
+    returns = _daily_log_returns(prices)
+    parameters = _gbm_parameters_block(prices)
+    drift = drift_standard_error(returns, level=level)
+    chi2 = sigma_chi2_interval(returns, level=level)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        bootstrap = sigma_block_bootstrap_interval(returns, level=level, seed=int(seed))
+    warning_list = [drift["warning"]]
+    warning_list += [f"{w.category.__name__}: {w.message}" for w in caught]
+    notes = [
+        "Under volatility clustering (e.g. GARCH) the moving-block bootstrap coverage is not "
+        "nominal (measured 0.59-0.79 at nominal 0.95 under GARCH(1,1) alpha=0.10 beta=0.85, "
+        "n=750, depending on the block length and seed); the chi-square interval is valid only "
+        "for i.i.d. normal returns and covers far less under GARCH.",
+        "These intervals quantify calibration (sampling) uncertainty of mu and sigma under the "
+        "assumed model; they exclude Monte Carlo error (simulation reports) and model error "
+        "(diagnostics reports) and are not price forecasts.",
+    ]
+    notes += [entry["note"] for entry in (drift, chi2, bootstrap) if entry.get("note")]
+    report = {
+        "schema_version": 2, "report_kind": "calibration", "model": "single_asset_gbm",
+        "measure": "physical",
+        "historical_data": snapshot, "last_price": float(prices.iloc[-1]),
+        "parameters": parameters,
+        "configuration": {"level": float(level), "seed": int(seed)},
+        "conventions": _snapshot_conventions(),
+        "results": {"drift_standard_error": drift, "sigma_chi2_interval": chi2,
+                    "sigma_block_bootstrap_interval": bootstrap},
+        "warnings": warning_list,
+        "notes": notes,
+    }
+    return _finish_v2(report, run_configuration)
+
+
+def run_diagnostics(snapshot, *, alpha=0.05, holm=False, run_configuration=None):
+    """Schema v2 GBM adequacy diagnostics report (E7.1, model error).
+
+    ``gbm_diagnostics`` (default lags 5/10/20, ARCH lags 5) on the daily log
+    returns of ``snapshot``; requires more than 20 returns for the default
+    lags. p-values are uncorrected unless ``holm=True``; that warning is
+    copied to ``warnings``. Replay is deterministic.
+    """
+    prices = prices_from_snapshot(snapshot)
+    diagnostics = gbm_diagnostics(_daily_log_returns(prices), alpha=alpha, holm=holm)
+    report = {
+        "schema_version": 2, "report_kind": "diagnostics", "model": "single_asset_gbm",
+        "measure": "physical",
+        "historical_data": snapshot,
+        "configuration": {"alpha": diagnostics["alpha"], "holm": bool(holm),
+                          "lags": diagnostics["configuration"]["lags"],
+                          "arch_lags": diagnostics["configuration"]["arch_lags"]},
+        "conventions": _snapshot_conventions(),
+        "results": {"gbm_diagnostics": diagnostics},
+        "warnings": [diagnostics["multiple_testing"]["warning"],
+                     "Diagnostics assess model error of the i.i.d. normal GBM law; non-rejection "
+                     "does not prove adequacy."],
+    }
+    return _finish_v2(report, run_configuration)
+
+
 def write_report(report, path):
     path = Path(path)
     content = json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n"
@@ -431,9 +870,13 @@ def write_report(report, path):
 def read_report(path):
     """Read and replay-validate a v1 or v2 report (offline).
 
-    v1 follows the original replay rules unchanged; v2 is reproduced with
-    its saved ``simulation`` and ``sampling`` settings and every result
-    section must match exactly.
+    v1 follows the original replay rules unchanged (implicitly
+    ``report_kind: "simulation"``). v2 is dispatched on ``(report_kind,
+    model)`` (see ``REPORT_V2_TOP_LEVEL_KEYS``), re-run offline from its saved
+    inputs (``read_replay_settings`` documents them) and every result
+    section of ``_V2_COMPARED`` must match exactly; ``environment``,
+    ``historical_data`` (checksum-verified input) and ``run_configuration``
+    (provenance, must be an object) are not compared.
     """
     report = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(report, dict) or "schema_version" not in report:
@@ -535,33 +978,127 @@ def _saved_sampling(report):
                           qmc_scrambles=16 if scrambles is None else scrambles)
 
 
-_V2_COMPARED = ("model", "measure", "last_price", "parameters", "model_parameters",
-                "simulation", "sampling", "conventions", "results", "convergence",
-                "convergence_estimator", "out_of_sample", "calibration_sensitivity")
+_V2_COMPARED = {
+    ("simulation", "single_asset_gbm"): (
+        "report_kind", "model", "measure", "last_price", "parameters", "model_parameters",
+        "simulation", "sampling", "conventions", "results", "convergence",
+        "convergence_estimator", "out_of_sample", "calibration_sensitivity"),
+    ("simulation", "multi_asset_gbm"): (
+        "report_kind", "model", "measure", "model_parameters", "simulation", "sampling",
+        "portfolio", "conventions", "results", "limitations"),
+    ("pricing", "black_scholes_analytic"): (
+        "report_kind", "model", "measure", "inputs", "pricing_metadata", "conventions",
+        "results", "warnings"),
+    ("calibration", "single_asset_gbm"): (
+        "report_kind", "model", "measure", "last_price", "parameters", "configuration",
+        "conventions", "results", "warnings", "notes"),
+    ("diagnostics", "single_asset_gbm"): (
+        "report_kind", "model", "measure", "configuration", "conventions", "results",
+        "warnings"),
+}
+
+
+def _report_pair(report):
+    """``(report_kind, model)`` of a v2 report after structural checks.
+
+    A v2 report written before ``report_kind`` existed (E9.2, single-asset
+    GBM only) is read as ``"simulation"``; new reports always carry it.
+    """
+    kind = report.get("report_kind", "simulation")
+    if kind not in REPORT_KINDS_V2:
+        raise ValueError(f"Malformed schema v2 report: report_kind {kind!r} is not one of "
+                         f"{REPORT_KINDS_V2}.")
+    model = report.get("model")
+    if model not in REPORT_MODELS_V2:
+        raise ValueError("Unsupported report schema/model.")
+    pair = (kind, model)
+    if pair not in REPORT_V2_TOP_LEVEL_KEYS:
+        raise ValueError(f"Offline replay of model {model!r} with report_kind {kind!r} "
+                         "is not supported yet.")
+    extra = sorted(set(report) - REPORT_V2_TOP_LEVEL_KEYS[pair])
+    if extra:
+        raise ValueError(f"Malformed schema v2 report: unexpected top-level keys {extra}.")
+    if "run_configuration" in report and not isinstance(report["run_configuration"], dict):
+        raise ValueError("Malformed schema v2 report: run_configuration must be an object.")
+    return pair
+
+
+def _replay_arguments(report, pair):
+    """Inputs that reproduce a v2 report of ``pair`` (see ``read_replay_settings``)."""
+    if pair == ("simulation", "single_asset_gbm"):
+        for section in ("historical_data", "simulation", "sampling"):
+            if not isinstance(report.get(section), dict):
+                raise ValueError(f"Malformed schema v2 report: missing or non-object {section!r}.")
+        if "variance_reduction" not in report["sampling"]:
+            raise ValueError("Malformed schema v2 report: sampling lacks 'variance_reduction'.")
+        historical_config, sensitivity_config = _saved_diagnostic_configs(report)
+        return {"snapshot": report["historical_data"],
+                "config": _saved_simulation_config(report),
+                "sampling": _saved_sampling(report),
+                "out_of_sample_config": historical_config,
+                "sensitivity_config": sensitivity_config}
+    if pair == ("simulation", "multi_asset_gbm"):
+        snapshot = _section(report, "historical_data")
+        portfolio = _section(report, "portfolio")
+        _require(portfolio, ("weights", "weights_source"), "report.portfolio")
+        weights = (None if portfolio["weights_source"] == _EQUAL_WEIGHTS
+                   else portfolio["weights"])
+        return {"snapshot": snapshot, "config": _saved_simulation_config(report),
+                "weights": weights}
+    if pair == ("pricing", "black_scholes_analytic"):
+        inputs = _section(report, "inputs")
+        _require(inputs, (*_PRICING_INPUT_KEYS, "spot_source", "sigma_source"), "report.inputs")
+        snapshot = report.get("historical_data")
+        if snapshot is not None and not isinstance(snapshot, dict):
+            raise ValueError("Malformed report: report.historical_data must be an object.")
+        derived = {"spot": inputs["spot_source"] == "snapshot_last_close",
+                   "sigma": inputs["sigma_source"] == "historical_proxy"}
+        return {"snapshot": snapshot,
+                "pricing": {"kind": inputs["option_kind"], "strike": inputs["strike"],
+                            "maturity": inputs["maturity"], "rate": inputs["rate"],
+                            "dividend_yield": inputs["dividend_yield"],
+                            "spot": None if derived["spot"] else inputs["spot"],
+                            "sigma": None if derived["sigma"] else inputs["sigma"],
+                            "market_price": inputs["market_price"]}}
+    configuration = _section(report, "configuration")
+    snapshot = _section(report, "historical_data")
+    if pair == ("calibration", "single_asset_gbm"):
+        _require(configuration, ("level", "seed"), "report.configuration")
+        return {"snapshot": snapshot, "level": configuration["level"],
+                "seed": configuration["seed"]}
+    _require(configuration, ("alpha", "holm"), "report.configuration")
+    return {"snapshot": snapshot, "alpha": configuration["alpha"],
+            "holm": configuration["holm"]}
+
+
+def _rebuild(pair, arguments):
+    """Re-run the builder of ``pair`` with ``arguments`` (no run_configuration)."""
+    if pair == ("simulation", "single_asset_gbm"):
+        return run_simulation(arguments["snapshot"], arguments["config"],
+                              arguments["out_of_sample_config"], arguments["sensitivity_config"],
+                              schema_version=2, sampling=arguments["sampling"])[0]
+    if pair == ("simulation", "multi_asset_gbm"):
+        return run_multi_asset_simulation(arguments["snapshot"], arguments["config"],
+                                          weights=arguments["weights"])[0]
+    if pair == ("pricing", "black_scholes_analytic"):
+        return run_pricing(snapshot=arguments["snapshot"], **arguments["pricing"])
+    if pair == ("calibration", "single_asset_gbm"):
+        return run_calibration(arguments["snapshot"], level=arguments["level"],
+                               seed=arguments["seed"])
+    return run_diagnostics(arguments["snapshot"], alpha=arguments["alpha"],
+                           holm=arguments["holm"])
 
 
 def _read_report_v2(report):
-    extra = sorted(set(report) - REPORT_V2_TOP_LEVEL_KEYS)
-    if extra:
-        raise ValueError(f"Malformed schema v2 report: unexpected top-level keys {extra}.")
-    for section in ("historical_data", "simulation", "sampling"):
-        if not isinstance(report.get(section), dict):
-            raise ValueError(f"Malformed schema v2 report: missing or non-object {section!r}.")
-    if "variance_reduction" not in report["sampling"]:
-        raise ValueError("Malformed schema v2 report: sampling lacks 'variance_reduction'.")
-    if report.get("model") not in REPORT_MODELS_V2:
-        raise ValueError("Unsupported report schema/model.")
-    if report["model"] not in REPLAYABLE_MODELS_V2:
-        raise ValueError(f"Offline replay of model {report['model']!r} is not supported yet.")
-    snapshot = report["historical_data"]
-    prices_from_snapshot(snapshot)
-    config = _saved_simulation_config(report)
-    sampling = _saved_sampling(report)
-    historical_config, sensitivity_config = _saved_diagnostic_configs(report)
-    expected, _ = run_simulation(snapshot, config, historical_config, sensitivity_config,
-                                 schema_version=2, sampling=sampling)
-    for key in _V2_COMPARED:
-        if report.get(key) != expected.get(key):
+    pair = _report_pair(report)
+    arguments = _replay_arguments(report, pair)
+    try:
+        expected = _rebuild(pair, arguments)
+    except (TypeError, KeyError) as exc:
+        raise ValueError(f"Malformed schema v2 report: replay inputs are invalid ({exc!r}).") from exc
+    for key in _V2_COMPARED[pair]:
+        saved = report.get(key, "simulation" if key == "report_kind" else None)
+        if saved != expected.get(key):
             raise ValueError(f"Replay result mismatch in {key}: saved values differ from the reproduced run.")
     return report
 
@@ -569,28 +1106,60 @@ def _read_report_v2(report):
 def read_replay_settings(path):
     """Return the replay inputs of a v1 or v2 report after validating it.
 
-    ``{"schema_version", "snapshot", "config", "sampling"}``; ``sampling`` is
-    a ``SamplingConfig`` for v2 and ``None`` for v1 (plain i.i.d. sampling).
+    Always ``{"schema_version", "report_kind", "model", "run_configuration"}``
+    (``run_configuration`` is the saved object or ``None``) plus, per kind:
+
+    * ``"simulation"`` / ``single_asset_gbm`` (v1 and v2): ``snapshot``,
+      ``config`` (``SimulationConfig``), ``sampling`` (``SamplingConfig`` for
+      v2, ``None`` for v1 = plain i.i.d.), ``out_of_sample_config`` and
+      ``sensitivity_config`` (mappings or ``None``). Re-run with
+      ``run_simulation(snapshot, config, out_of_sample_config,
+      sensitivity_config, schema_version=..., sampling=sampling)``.
+    * ``"simulation"`` / ``multi_asset_gbm``: ``snapshot`` (multi-asset),
+      ``config`` and ``weights`` (list, or ``None`` for the default equal
+      weights): ``run_multi_asset_simulation(snapshot, config, weights=...)``.
+    * ``"pricing"``: ``snapshot`` (or ``None``) and ``pricing``, the keyword
+      arguments of ``run_pricing`` (``spot``/``sigma`` are ``None`` when they
+      were derived from the snapshot): ``run_pricing(snapshot=snapshot,
+      **pricing)``.
+    * ``"calibration"``: ``snapshot``, ``level``, ``seed``:
+      ``run_calibration(snapshot, level=level, seed=seed)``.
+    * ``"diagnostics"``: ``snapshot``, ``alpha``, ``holm``:
+      ``run_diagnostics(snapshot, alpha=alpha, holm=holm)``.
     """
     report = read_report(path)
-    sampling = _saved_sampling(report) if report["schema_version"] == 2 else None
-    return {"schema_version": report["schema_version"],
-            "snapshot": report["historical_data"],
-            "config": _saved_simulation_config(report), "sampling": sampling}
+    common = {"schema_version": report["schema_version"],
+              "run_configuration": report.get("run_configuration")}
+    if report["schema_version"] == 1:
+        historical_config, sensitivity_config = _saved_diagnostic_configs(report)
+        return {**common, "report_kind": "simulation", "model": report["model"],
+                "snapshot": report["historical_data"],
+                "config": _saved_simulation_config(report), "sampling": None,
+                "out_of_sample_config": historical_config,
+                "sensitivity_config": sensitivity_config}
+    pair = _report_pair(report)
+    return {**common, "report_kind": pair[0], "model": pair[1],
+            **_replay_arguments(report, pair)}
 
 
 def read_replay(path):
-    """Return ``(snapshot, config)`` of a v1 or plain-sampling v2 report.
+    """Return ``(snapshot, config)`` of a v1 or plain-sampling single-asset v2 report.
 
     A v2 report with variance reduction cannot be reproduced from these two
     values alone (``run_simulation`` would silently draw i.i.d. paths), so it
-    is refused; use ``read_replay_settings``, which also returns ``sampling``.
+    is refused, as are the other v2 kinds and models; use
+    ``read_replay_settings``, which returns every replay input.
     """
     report = read_report(path)
-    if (report["schema_version"] == 2
-            and report["sampling"]["variance_reduction"] != "none"):
-        raise ValueError(
-            "read_replay drops sampling; this schema v2 report uses variance_reduction="
-            f"{report['sampling']['variance_reduction']!r}. Use read_replay_settings instead.")
+    if report["schema_version"] == 2:
+        pair = _report_pair(report)
+        if pair != ("simulation", "single_asset_gbm"):
+            raise ValueError(f"read_replay supports only single-asset simulation reports; this "
+                             f"is report_kind={pair[0]!r}, model={pair[1]!r}. Use "
+                             "read_replay_settings instead.")
+        if report["sampling"]["variance_reduction"] != "none":
+            raise ValueError(
+                "read_replay drops sampling; this schema v2 report uses variance_reduction="
+                f"{report['sampling']['variance_reduction']!r}. Use read_replay_settings instead.")
     snapshot = report["historical_data"]
     return snapshot, _saved_simulation_config(report)
