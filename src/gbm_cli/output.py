@@ -201,6 +201,17 @@ def single_asset_figure_jobs(report: Mapping[str, Any], paths: np.ndarray,
     return jobs
 
 
+def ticker_label(tickers: Sequence[str], shown: int = 3) -> str:
+    """Tickers for a figure title: the first ``shown`` and ``+N`` for the rest.
+
+    Long portfolios would otherwise push the title past the figure edge; the
+    full list stays in the report and in the correlation heatmap axes.
+    """
+    names = ", ".join(tickers[:shown])
+    hidden = len(tickers) - shown
+    return names if hidden <= 0 else f"{names} +{hidden}"
+
+
 def multi_asset_figure_jobs(report: Mapping[str, Any], values: np.ndarray) -> list[FigureJob]:
     """Portfolio fan chart, portfolio loss histogram and correlation heatmap."""
     from simulation.report_plots import (plot_correlation_heatmap, plot_fan_chart,
@@ -210,11 +221,11 @@ def multi_asset_figure_jobs(report: Mapping[str, Any], values: np.ndarray) -> li
     tickers = parameters["tickers"]
     horizon = report["simulation"]["horizon"]
     v0 = report["portfolio"]["initial_value"]
-    names = ", ".join(tickers)
+    names = ticker_label(tickers)
 
     def fan(path: Path) -> Any:
         figure = plot_fan_chart(values, horizon)
-        _relabel(figure, title=f"Buy-and-hold portfolio ({names}): percentiles of simulated "
+        _relabel(figure, title=f"Buy-and-hold portfolio ({names}):\npercentiles of simulated "
                                f"values ({values.shape[1]} paths; not confidence intervals)",
                  ylabel="Portfolio value (portfolio currency; V0 = "
                         f"{v0:g})", replace=("price", "portfolio value"))
@@ -222,7 +233,7 @@ def multi_asset_figure_jobs(report: Mapping[str, Any], values: np.ndarray) -> li
 
     def histogram(path: Path) -> Any:
         figure = plot_loss_histogram(values[-1], v0, report["results"]["risk_intervals"])
-        _relabel(figure, title=f"Portfolio terminal loss ({names}), VaR/CVaR with Monte "
+        _relabel(figure, title=f"Portfolio terminal loss ({names}):\nVaR/CVaR with Monte "
                                "Carlo estimator intervals",
                  xlabel="Loss V0 - V_T (portfolio currency)",
                  replace=("S_T = s0", "V_T = V0"))
@@ -238,6 +249,14 @@ def multi_asset_figure_jobs(report: Mapping[str, Any], values: np.ndarray) -> li
 
 
 # -------------------------------------------------------------------- text
+
+UNDEFINED = "indefinido"
+
+
+def _number(value: Any, spec: str) -> str:
+    """Format a report number; ``None`` (an undefined estimate) as "indefinido"."""
+    return UNDEFINED if value is None else format(value, spec)
+
 
 def interval_lines(intervals: Mapping[str, Any] | None, *, scope: str,
                    unit_note: str) -> list[str]:
@@ -256,7 +275,7 @@ def interval_lines(intervals: Mapping[str, Any] | None, *, scope: str,
             bounds = f"[{item['lower']:.6g}, {item['upper']:.6g}]"
         if item.get("saturated") and item.get("coverage") is not None:
             bounds += f" (saturado; cobertura real {item['coverage']:.1%})"
-        lines.append(f"  {label}: {item['estimate']:.6g} {bounds}")
+        lines.append(f"  {label}: {_number(item.get('estimate'), '.6g')} {bounds}")
     return lines
 
 
@@ -295,7 +314,7 @@ def simulation_summary(report: Mapping[str, Any]) -> str:
         lines.append("Média terminal por ativo (estimativa vs s0*exp(mu*T)):")
         for row in results["terminal_mean_by_asset"]:
             lines.append(f"  {row['ticker']}: {row['estimate']:.6g} vs {row['theoretical']:.6g} "
-                         f"(EP {row['standard_error']:.3g})")
+                         f"(EP {_number(row.get('standard_error'), '.3g')})")
         return "\n".join(lines)
     parameters = report["parameters"]
     results = report["results"]
@@ -346,6 +365,13 @@ def pricing_summary(report: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _bounds(interval: Sequence[Any] | None) -> str:
+    """``[lower, upper]``, or "indefinido" when the interval is undefined."""
+    if interval is None or any(bound is None for bound in interval):
+        return UNDEFINED
+    return f"[{interval[0]:.6g}, {interval[1]:.6g}]"
+
+
 def calibration_summary(report: Mapping[str, Any]) -> str:
     parameters = report["parameters"]
     results = report["results"]
@@ -356,12 +382,11 @@ def calibration_summary(report: Mapping[str, Any]) -> str:
              "pregões/ano)",
              f"mu = {parameters['mu']:.6g} ano^-1 (drift do preço) | "
              f"sigma = {parameters['sigma']:.6g} ano^-1/2",
-             f"IC {level:.0%} de mu ({drift['method']}): [{drift['interval'][0]:.6g}, "
-             f"{drift['interval'][1]:.6g}] (EP {drift['se_mu']:.3g})"]
+             f"IC {level:.0%} de mu ({drift['method']}): {_bounds(drift['interval'])} "
+             f"(EP {_number(drift.get('se_mu'), '.3g')})"]
     for key in ("sigma_chi2_interval", "sigma_block_bootstrap_interval"):
         item = results[key]
-        lines.append(f"IC {level:.0%} de sigma ({item['method']}): "
-                     f"[{item['interval'][0]:.6g}, {item['interval'][1]:.6g}]")
+        lines.append(f"IC {level:.0%} de sigma ({item['method']}): {_bounds(item['interval'])}")
     lines.append("Intervalos de incerteza de calibração; não incluem erro Monte Carlo nem "
                  "erro de modelo e não são previsões de preço.")
     lines += [f"Aviso: {warning}" for warning in report.get("warnings", []) if warning]
@@ -376,9 +401,10 @@ def diagnostics_summary(report: Mapping[str, Any]) -> str:
              f"{diagnostics['n']} log-retornos diários, alpha = {configuration['alpha']:g}",
              "Teste: p-valor" + (" | p-valor Holm" if holm else "")]
     for test in diagnostics["tests"]:
-        line = f"  {test['name']}: {test['pvalue']:.4g}"
+        line = f"  {test['name']}: {_number(test.get('pvalue'), '.4g')}"
         if holm:
-            line += f" | {holm[test['name']]:.4g}"
+            # Tests with an undefined p-value are left out of the Holm family.
+            line += f" | {_number(holm.get(test['name']), '.4g')}"
         lines.append(line)
     lines += [f"Aviso: {warning}" for warning in report.get("warnings", [])]
     return "\n".join(lines)

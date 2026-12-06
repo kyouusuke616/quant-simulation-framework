@@ -367,7 +367,7 @@ def _run_configuration(run_configuration):
 
     Only the type is validated (a JSON object). It records the provenance of
     the run options, typically ``{"config_file": str|None, "config_sha256":
-    str|None, "sources": {option: "cli"|"file"|"default"}}``; it is preserved
+    str|None, "sources": {option: "cli"|"file"|"default"|"overridden_by_cli"}}``; it is preserved
     on replay but never compared.
     """
     if run_configuration is None:

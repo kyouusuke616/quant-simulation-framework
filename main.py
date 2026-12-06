@@ -11,8 +11,8 @@ import sys
 # Allow `python main.py` from the repository without installing the package.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from app import SUBCOMMANDS
-from app.output import check_destination, free_report_path
+from gbm_cli import SUBCOMMANDS
+from gbm_cli.output import check_destination, free_report_path
 from calibration.cache import SnapshotCache
 from calibration.data import download_prices
 from calibration.fundamentals import download_company, format_company, normalize_ticker
@@ -342,10 +342,29 @@ def _replay_v2_settings(path: Path) -> dict | None:
     return {**settings, "saved": raw}
 
 
+def _refuse_v2_replay_overrides(args, parser, replay_v2) -> None:
+    """Refuse flat ``--replay`` overrides that a v2 report could not describe.
+
+    A schema v2 report keeps its original ``run_configuration``; adding or
+    removing out-of-sample/sensitivity blocks would leave it describing a
+    different run. ``--no-calibration-sensitivity`` is accepted only when the
+    saved report has no sensitivity block (nothing changes). v1 is unchanged.
+    """
+    adds_sensitivity = args.calibration_sensitivity is True
+    removes_sensitivity = (args.calibration_sensitivity is False
+                           and replay_v2["sensitivity_config"] is not None)
+    if args.out_of_sample or adds_sensitivity or removes_sensitivity:
+        parser.error(f"--replay of schema v2 report {args.replay} keeps its saved "
+                     "run_configuration, so --out-of-sample and --[no-]calibration-sensitivity "
+                     "cannot change it; replay it as saved, start a new v2 run with "
+                     "'python main.py simulate', or a new v1 run with these diagnostics "
+                     "without --replay")
+
+
 def main(argv: list[str] | None = None) -> None:
     tokens = list(sys.argv[1:] if argv is None else argv)
     if tokens and tokens[0] in SUBCOMMANDS:
-        from app.commands import run as run_subcommand
+        from gbm_cli.commands import run as run_subcommand
         return run_subcommand(tokens)
     if '--next-session' in tokens:
         from forecasting.daily import main as daily_main
@@ -367,6 +386,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.replay:
         replay_v2 = _replay_v2_settings(args.replay)
     if replay_v2 is not None:
+        _refuse_v2_replay_overrides(args, parser, replay_v2)
         saved = replay_v2["saved"]
         snapshot = replay_v2["snapshot"]
         config = replay_v2["config"]

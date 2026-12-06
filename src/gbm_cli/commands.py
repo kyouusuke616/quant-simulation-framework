@@ -3,7 +3,7 @@
 Orchestration only: every number comes from the reviewed builders of
 ``simulation.report`` (schema v2) and every figure from
 ``simulation.plotting``/``simulation.report_plots``. Options may also come
-from ``--config run.toml`` (see ``app.config``), with precedence
+from ``--config run.toml`` (see ``gbm_cli.config``), with precedence
 CLI > file > default recorded in the report's ``run_configuration``.
 """
 
@@ -14,9 +14,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from app import SUBCOMMANDS
-from app import config as run_config
-from app import output, sources
+from gbm_cli import SUBCOMMANDS
+from gbm_cli import config as run_config
+from gbm_cli import output, sources
 from calibration.fundamentals import normalize_ticker
 from simulation.report import (SamplingConfig, SimulationConfig, read_replay_settings,
                                run_calibration, run_diagnostics, run_multi_asset_simulation,
@@ -109,7 +109,11 @@ def _config_help(name: str) -> str:
             "'_' (--prices-csv -> prices_csv); relative paths resolve against the working directory; "
             "precedence CLI > file > default, "
             + recorded.get(name, "recorded in the report's run_configuration")
-            + " (Python 3.11+, tomllib)")
+            + " (Python 3.11+, tomllib). The command line undoes file values: negated flags "
+            "(--no-holm, --plot, ...), --no-weights/--no-spot/--no-market-price; an option "
+            "typed on the command line discards the file options it excludes (e.g. --assets "
+            "drops a file ticker; --vol drops vol_from_history), recorded as "
+            "'overridden_by_cli'")
 
 _DATA_EPILOG = """Price data: yfinance by default (network); --prices-csv PATH reads a local
 CSV ('date' ISO YYYY-MM-DD, 'close' adjusted) cached under period 'full_file';
@@ -178,7 +182,7 @@ def _add_data(parser: argparse.ArgumentParser, *, ticker_help: str) -> None:
     group = parser.add_argument_group("price data")
     group.add_argument("--ticker", type=normalize_ticker, help=ticker_help)
     group.add_argument("--period", default="3y", help="price history period (default: 3y)")
-    group.add_argument("--offline", action="store_true",
+    group.add_argument("--offline", action=argparse.BooleanOptionalAction, default=False,
                        help="latest cached snapshot from --cache-dir; never uses the network")
     group.add_argument("--prices-csv", dest="prices_csv", type=Path, metavar="PATH",
                        help="local CSV of adjusted daily closes ('date', 'close')")
@@ -191,8 +195,9 @@ def _add_report(parser: argparse.ArgumentParser, stem: str, *, plot: bool) -> No
                         help=f"new output run name (default: a free reports/{stem}.json); the "
                              "bundle is written to the directory without '.json'")
     if plot:
-        parser.add_argument("--no-plot", dest="no_plot", action="store_true",
-                            help="do not open the interactive chart (PNG files are still saved)")
+        parser.add_argument("--no-plot", "--plot", dest="no_plot", action=run_config.PlotAction,
+                            help="do not open the interactive chart (PNG files are still "
+                                 "saved); --plot opens it (default)")
 
 
 def _simulate(parser: argparse.ArgumentParser) -> None:
@@ -201,10 +206,13 @@ def _simulate(parser: argparse.ArgumentParser) -> None:
     multi.add_argument("--assets", type=ticker_list, metavar="T1,T2,...",
                        help="correlated multi-asset portfolio (requires --correlation-from-history)")
     multi.add_argument("--correlation-from-history", dest="correlation_from_history",
-                       action="store_true",
+                       action=argparse.BooleanOptionalAction, default=False,
                        help="use the historical sample correlation of daily log returns")
-    multi.add_argument("--weights", type=float_list, metavar="W1,W2,...",
-                       help="initial weights, fractions of the portfolio value (default: equal)")
+    weights = multi.add_mutually_exclusive_group()
+    weights.add_argument("--weights", type=float_list, metavar="W1,W2,...",
+                         help="initial weights, fractions of the portfolio value (default: equal)")
+    weights.add_argument("--no-weights", dest="weights", action=run_config.UnsetAction,
+                         help="equal weights even if --config sets weights")
     model = parser.add_argument_group("model and sampling")
     model.add_argument("--model", choices=SIMULATION_MODELS, default="gbm",
                        help="simulation model (default: gbm; others pending report builders)")
@@ -234,13 +242,21 @@ def _price(parser: argparse.ArgumentParser) -> None:
                         help="risk-free rate r, continuous, year^-1")
     option.add_argument("--dividend-yield", dest="dividend_yield", type=finite_float,
                         default=0.0, help="dividend yield q, continuous, year^-1 (default: 0)")
-    option.add_argument("--spot", type=positive_float,
-                        help="spot price (default with --vol-from-history: last close)")
-    option.add_argument("--market-price", dest="market_price", type=positive_float,
+    spot = option.add_mutually_exclusive_group()
+    spot.add_argument("--spot", type=positive_float,
+                      help="spot price (default with --vol-from-history: last close)")
+    spot.add_argument("--no-spot", dest="spot", action=run_config.UnsetAction,
+                      help="clear a spot set by --config")
+    market = option.add_mutually_exclusive_group()
+    market.add_argument("--market-price", dest="market_price", type=positive_float,
                         help="quoted option price; adds the implied volatility")
+    market.add_argument("--no-market-price", dest="market_price",
+                        action=run_config.UnsetAction,
+                        help="clear a market price set by --config")
     vol = parser.add_argument_group("volatility (exactly one)")
     vol.add_argument("--vol", type=positive_float, help="user-supplied sigma, year^-1/2")
-    vol.add_argument("--vol-from-history", dest="vol_from_history", action="store_true",
+    vol.add_argument("--vol-from-history", dest="vol_from_history",
+                     action=argparse.BooleanOptionalAction, default=False,
                      help="historical volatility as a proxy (P, not implied Q); needs price data")
     _add_data(parser, ticker_help="ticker of the price history (only with --vol-from-history)")
     _add_report(parser, "price", plot=False)
@@ -266,7 +282,7 @@ def _diagnose(parser: argparse.ArgumentParser) -> None:
     _add_data(parser, ticker_help="ticker (e.g. PETR4.SA, AAPL; label for --prices-csv)")
     parser.add_argument("--alpha", type=open_unit, default=0.05,
                         help="test level (default: 0.05)")
-    parser.add_argument("--holm", action="store_true",
+    parser.add_argument("--holm", action=argparse.BooleanOptionalAction, default=False,
                         help="add Holm-adjusted p-values (multiple testing)")
     _add_report(parser, "diagnose", plot=False)
 
@@ -279,6 +295,25 @@ def _replay(parser: argparse.ArgumentParser) -> None:
 
 _BUILDERS = {"simulate": _simulate, "price": _price, "risk": _risk,
              "calibrate": _calibrate, "diagnose": _diagnose, "replay": _replay}
+
+
+_DATA_PAIR = (("offline",), ("prices_csv",))
+
+#: Options that exclude each other, per subcommand (CLI wins over the file;
+#: see ``gbm_cli.config.resolve``).
+EXCLUSIVE: dict[str, tuple[run_config.Exclusive, ...]] = {
+    "simulate": ((("assets", "correlation_from_history", "weights"),
+                  ("ticker", "prices_csv", "variance_reduction", "qmc_scrambles")),
+                 _DATA_PAIR),
+    "price": ((("vol",),
+               ("vol_from_history", "ticker", "period", "offline", "prices_csv", "cache_dir")),
+              _DATA_PAIR),
+    "calibrate": (_DATA_PAIR,),
+    "diagnose": (_DATA_PAIR,),
+}
+
+#: Values that do not activate an option for ``EXCLUSIVE``.
+INACTIVE = {"variance_reduction": "none"}
 
 
 def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentParser]]:
@@ -309,7 +344,8 @@ def parse(tokens: list[str]) -> tuple[argparse.Namespace, argparse.ArgumentParse
     del given.command
     sub = subparsers[args.command]
     try:
-        provenance = run_config.resolve(args, given, sub, args.command, SUBCOMMANDS)
+        provenance = run_config.resolve(args, given, sub, args.command, SUBCOMMANDS,
+                                        EXCLUSIVE.get(args.command, ()), INACTIVE)
     except ValueError as exc:  # unreadable files (OSError) propagate to cli()
         sub.error(str(exc))
     return args, sub, provenance
@@ -349,6 +385,11 @@ def _raw_report(path: Path) -> dict[str, Any]:
     return report
 
 
+def _typed(provenance: dict[str, Any], name: str) -> bool:
+    """Whether ``name`` was set on the command line or kept from the file."""
+    return provenance["sources"][name] in ("cli", "file")
+
+
 def _require(args: argparse.Namespace, sub: argparse.ArgumentParser, names: tuple[str, ...]) -> None:
     missing = [f"--{name.replace('_', '-')}" for name in names if getattr(args, name) is None]
     if missing:
@@ -360,7 +401,6 @@ def _require(args: argparse.Namespace, sub: argparse.ArgumentParser, names: tupl
 def cmd_simulate(args: argparse.Namespace, sub: argparse.ArgumentParser,
                  provenance: dict[str, Any]) -> None:
     _check_data(args, sub)
-    sources_of = provenance["sources"]
     multi = args.assets is not None
     if multi:
         if args.ticker is not None:
@@ -370,7 +410,7 @@ def cmd_simulate(args: argparse.Namespace, sub: argparse.ArgumentParser,
                       "correlation must be chosen explicitly (no correlation is assumed)")
         if args.prices_csv is not None:
             sub.error("--prices-csv holds one asset; use the network or --offline with --assets")
-        if args.variance_reduction != "none" or sources_of["qmc_scrambles"] != "default":
+        if args.variance_reduction != "none" or _typed(provenance, "qmc_scrambles"):
             sub.error("variance reduction is available only for single-asset runs")
         if args.weights is not None and len(args.weights) != len(args.assets):
             sub.error(f"--weights has {len(args.weights)} values for {len(args.assets)} assets")
@@ -379,7 +419,7 @@ def cmd_simulate(args: argparse.Namespace, sub: argparse.ArgumentParser,
             sub.error("one of --ticker or --assets is required")
         if args.correlation_from_history or args.weights is not None:
             sub.error("--correlation-from-history and --weights require --assets")
-        if args.variance_reduction != "qmc" and sources_of["qmc_scrambles"] != "default":
+        if args.variance_reduction != "qmc" and _typed(provenance, "qmc_scrambles"):
             sub.error("--qmc-scrambles applies only to --variance-reduction qmc")
         if args.variance_reduction == "antithetic" and args.n_sims % 2:
             sub.error("antithetic sampling requires an even --n-sims")
@@ -419,7 +459,7 @@ def cmd_price(args: argparse.Namespace, sub: argparse.ArgumentParser,
     if (args.vol is None) == (not args.vol_from_history):
         sub.error("give exactly one of --vol or --vol-from-history")
     data_given = (args.ticker is not None or args.offline or args.prices_csv is not None
-                  or args.cache_dir is not None or provenance["sources"]["period"] != "default")
+                  or args.cache_dir is not None or _typed(provenance, "period"))
     if args.vol is not None:
         if data_given:
             sub.error("price data options apply only to --vol-from-history")

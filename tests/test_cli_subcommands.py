@@ -15,9 +15,9 @@ import types
 
 import pytest
 
-import main as app
-from app import config as run_config
-from app import sources
+import main as main_module
+from gbm_cli import config as run_config
+from gbm_cli import sources
 from simulation.report import (SamplingConfig, SimulationConfig, run_calibration,
                                run_simulation, write_report)
 
@@ -41,10 +41,10 @@ class _BlockedSocket(socket.socket):
 @pytest.fixture(autouse=True)
 def offline(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    for module in (app, sources):
+    for module in (main_module, sources):
         monkeypatch.setattr(module, "download_prices", _refuse)
     monkeypatch.setattr(sources, "download_prices_multi", _refuse)
-    monkeypatch.setattr(app, "download_company", _refuse)
+    monkeypatch.setattr(main_module, "download_company", _refuse)
     monkeypatch.setattr(socket, "socket", _BlockedSocket)
     monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("Unexpected prompt"))
 
@@ -73,7 +73,7 @@ def _without_environment(report: dict) -> dict:
 
 def test_flat_help_has_no_subcommands(capsys):
     with pytest.raises(SystemExit) as exit_info:
-        app.main(["--help"])
+        main_module.main(["--help"])
     assert exit_info.value.code == 0
     out = capsys.readouterr().out
     assert "--replay" in out and "--config" not in out
@@ -82,14 +82,14 @@ def test_flat_help_has_no_subcommands(capsys):
 @pytest.mark.parametrize("name", ["simulate", "price", "risk", "calibrate", "diagnose", "replay"])
 def test_each_subcommand_has_help_with_config(name, capsys):
     with pytest.raises(SystemExit) as exit_info:
-        app.main([name, "--help"])
+        main_module.main([name, "--help"])
     assert exit_info.value.code == 0
     assert "--config RUN.TOML" in capsys.readouterr().out
 
 
 def test_simulate_help_records_pending_models_and_control(capsys):
     with pytest.raises(SystemExit):
-        app.main(["simulate", "--help"])
+        main_module.main(["simulate", "--help"])
     out = capsys.readouterr().out
     assert "merton, kou, heston and garch-t" in out
     assert "control variate is" in out and "not a sampling mode" in out
@@ -97,7 +97,7 @@ def test_simulate_help_records_pending_models_and_control(capsys):
 
 def test_unknown_model_rejected_by_choices():
     with pytest.raises(SystemExit) as exit_info:
-        app.main(["simulate", "--ticker", "AAA", "--model", "heston"])
+        main_module.main(["simulate", "--ticker", "AAA", "--model", "heston"])
     assert exit_info.value.code == 2
 
 
@@ -105,7 +105,7 @@ def test_unknown_model_rejected_by_choices():
 
 def test_simulate_qmc_publishes_v2_figures_and_replays_identically(saved_v1, tmp_path):
     csv = _csv(tmp_path / "a.csv", saved_v1["historical_data"]["observations"])
-    app.main(["simulate", "--ticker", "AAA", "--prices-csv", str(csv), "--steps", "4",
+    main_module.main(["simulate", "--ticker", "AAA", "--prices-csv", str(csv), "--steps", "4",
               "--n-sims", "128", "--variance-reduction", "qmc", "--qmc-scrambles", "8",
               "--report", "s.json", "--no-plot"])
     report = _report("s")
@@ -117,36 +117,36 @@ def test_simulate_qmc_publishes_v2_figures_and_replays_identically(saved_v1, tmp
     assert report["run_configuration"]["sources"]["seed"] == "default"
     for name in ("paths.png", "fan-chart.png", "loss-histogram.png", "convergence.png"):
         assert (tmp_path / "s" / name).read_bytes().startswith(PNG)
-    app.main(["replay", "s/report.json", "--report", "r.json", "--no-plot"])
+    main_module.main(["replay", "s/report.json", "--report", "r.json", "--no-plot"])
     assert (tmp_path / "r" / "report.json").read_bytes() == (tmp_path / "s" / "report.json").read_bytes()
-    app.main(["risk", "s/report.json", "--plots", "plots"])
+    main_module.main(["risk", "s/report.json", "--plots", "plots"])
     assert sorted(path.name for path in (tmp_path / "plots").iterdir()) == [
         "fan-chart.png", "loss-histogram.png"]
     with pytest.raises(FileExistsError):
-        app.main(["risk", "s/report.json", "--plots", "plots"])
+        main_module.main(["risk", "s/report.json", "--plots", "plots"])
 
 
 def test_replay_subcommand_of_v1_fixture_matches(saved_v1, tmp_path):
-    app.main(["replay", str(FIXTURE_V1), "--report", "v1.json", "--no-plot"])
+    main_module.main(["replay", str(FIXTURE_V1), "--report", "v1.json", "--no-plot"])
     assert _without_environment(_report("v1")) == _without_environment(saved_v1)
 
 
 def test_multi_asset_requires_explicit_correlation(saved_v1, tmp_path):
     with pytest.raises(SystemExit) as exit_info:
-        app.main(["simulate", "--assets", "AAA,BBB", "--offline", "--cache-dir", "c"])
+        main_module.main(["simulate", "--assets", "AAA,BBB", "--offline", "--cache-dir", "c"])
     assert exit_info.value.code == 2
     for extra in (["--prices-csv", "x.csv"], ["--variance-reduction", "antithetic"]):
         with pytest.raises(SystemExit):
-            app.main(["simulate", "--assets", "AAA,BBB", "--correlation-from-history", *extra])
+            main_module.main(["simulate", "--assets", "AAA,BBB", "--correlation-from-history", *extra])
 
 
 def test_multi_asset_offline_from_cache_with_risk_plots(saved_v1, tmp_path):
     observations = saved_v1["historical_data"]["observations"]
     for ticker, scale, shift in (("AAA", 1.0, 0), ("BBB", 0.5, 1)):
         csv = _csv(tmp_path / f"{ticker}.csv", observations, scale, shift)
-        app.main(["calibrate", "--ticker", ticker, "--prices-csv", str(csv),
+        main_module.main(["calibrate", "--ticker", ticker, "--prices-csv", str(csv),
                   "--cache-dir", "cache", "--report", f"cal-{ticker}.json"])
-    app.main(["simulate", "--assets", "AAA,BBB", "--correlation-from-history",
+    main_module.main(["simulate", "--assets", "AAA,BBB", "--correlation-from-history",
               "--weights", "0.6,0.4", "--offline", "--period", "full_file",
               "--cache-dir", "cache", "--steps", "3", "--n-sims", "100",
               "--report", "m.json", "--no-plot"])
@@ -155,7 +155,7 @@ def test_multi_asset_offline_from_cache_with_risk_plots(saved_v1, tmp_path):
     assert report["portfolio"]["weights"] == [0.6, 0.4]
     for name in ("fan-chart.png", "loss-histogram.png", "correlation-heatmap.png"):
         assert (tmp_path / "m" / name).read_bytes().startswith(PNG)
-    app.main(["risk", "m/report.json", "--plots", "mp"])
+    main_module.main(["risk", "m/report.json", "--plots", "mp"])
     assert (tmp_path / "mp" / "correlation-heatmap.png").is_file()
     assert not (tmp_path / "mp" / "report.json").exists()
 
@@ -167,7 +167,7 @@ def test_flat_replay_of_v2_keeps_sampling(saved_v1, tmp_path):
     report, _ = run_simulation(saved_v1["historical_data"], config, schema_version=2,
                                sampling=SamplingConfig("antithetic"))
     write_report(report, tmp_path / "source.json")
-    app.main(["--replay", "source.json", "--no-calibration-sensitivity", "--no-plot",
+    main_module.main(["--replay", "source.json", "--no-calibration-sensitivity", "--no-plot",
               "--report", "flat.json"])
     replayed = _report("flat")
     assert replayed["schema_version"] == 2
@@ -179,7 +179,7 @@ def test_flat_replay_of_v2_keeps_sampling(saved_v1, tmp_path):
 def test_flat_replay_refuses_other_v2_kinds(saved_v1, tmp_path):
     write_report(run_calibration(saved_v1["historical_data"]), tmp_path / "cal.json")
     with pytest.raises(ValueError, match="main.py replay"):
-        app.main(["--replay", "cal.json", "--no-plot", "--report", "x.json"])
+        main_module.main(["--replay", "cal.json", "--no-plot", "--report", "x.json"])
     assert not (tmp_path / "x").exists()
 
 
@@ -189,14 +189,14 @@ def test_flat_replay_refuses_other_v2_kinds(saved_v1, tmp_path):
                                    ["--vol", "0.2"]])
 def test_price_volatility_source_rules(extra):
     with pytest.raises(SystemExit) as exit_info:
-        app.main(["price", "--kind", "call", "--strike", "100", "--maturity", "1",
+        main_module.main(["price", "--kind", "call", "--strike", "100", "--maturity", "1",
                   "--rate", "0.05", *extra])
     assert exit_info.value.code == 2
 
 
 def test_price_from_history_warns_and_records_measure(saved_v1, tmp_path, capsys):
     csv = _csv(tmp_path / "a.csv", saved_v1["historical_data"]["observations"])
-    app.main(["price", "--kind", "put", "--strike", "100", "--maturity", "0.5",
+    main_module.main(["price", "--kind", "put", "--strike", "100", "--maturity", "0.5",
               "--rate", "0.03", "--vol-from-history", "--ticker", "AAA",
               "--prices-csv", str(csv), "--report", "p.json"])
     out = capsys.readouterr().out
@@ -215,7 +215,7 @@ def test_config_precedence_cli_file_default(saved_v1, tmp_path):
     (tmp_path / "run.toml").write_text(
         f'[simulate]\nticker = "AAA"\nprices_csv = "{csv.name}"\nsteps = 3\n'
         'n_sims = 512\nno_plot = true\n[price]\nkind = "call"\n', encoding="utf-8")
-    app.main(["simulate", "--config", "run.toml", "--n-sims", "32", "--report", "c.json"])
+    main_module.main(["simulate", "--config", "run.toml", "--n-sims", "32", "--report", "c.json"])
     report = _report("c")
     assert report["simulation"]["n_sims"] == 32 and report["simulation"]["steps"] == 3
     provenance = report["run_configuration"]
@@ -232,7 +232,7 @@ def test_config_precedence_cli_file_default(saved_v1, tmp_path):
 def test_config_rejects_invalid_entries(tmp_path, content):
     (tmp_path / "bad.toml").write_text(content, encoding="utf-8")
     with pytest.raises(SystemExit) as exit_info:
-        app.main(["simulate", "--config", "bad.toml"])
+        main_module.main(["simulate", "--config", "bad.toml"])
     assert exit_info.value.code == 2
 
 
@@ -309,9 +309,9 @@ def fixture_csv(saved_v1, tmp_path) -> Path:
 # -- 1. flat-mode compatibility ---------------------------------------------------
 
 def test_flat_help_is_exactly_the_flat_parser_help(capsys):
-    expected = app.build_parser().format_help()
+    expected = main_module.build_parser().format_help()
     with pytest.raises(SystemExit) as exit_info:
-        app.main(["--help"])
+        main_module.main(["--help"])
     assert exit_info.value.code == 0
     assert capsys.readouterr().out == expected
 
@@ -319,7 +319,7 @@ def test_flat_help_is_exactly_the_flat_parser_help(capsys):
 def test_main_py_help_process_matches_flat_parser(monkeypatch):
     """The real ``python main.py --help`` prints the flat parser, not subcommands."""
     monkeypatch.setenv("COLUMNS", "100")
-    parser = app.build_parser()
+    parser = main_module.build_parser()
     parser.prog = "main.py"
     env = {**os.environ, "COLUMNS": "100", "MPLBACKEND": "Agg"}
     completed = subprocess.run([sys.executable, "main.py", "--help"], cwd=ROOT, env=env,
@@ -335,7 +335,7 @@ def test_main_py_help_process_matches_flat_parser(monkeypatch):
 ])
 def test_flat_invalid_values_of_test_main_rejected_through_main(arguments, capsys):
     with pytest.raises(SystemExit) as exit_info:
-        app.main(arguments)
+        main_module.main(arguments)
     assert exit_info.value.code == 2
     err = capsys.readouterr().err
     assert "SUBCOMMAND" not in err and "--replay" in err  # flat usage line
@@ -345,7 +345,7 @@ def test_flat_invalid_values_of_test_main_rejected_through_main(arguments, capsy
                                     ["--no-plot", "simulate"], ["--ticker", "AAA", "replay"]])
 def test_non_subcommand_first_token_falls_back_to_flat_mode(tokens, capsys):
     with pytest.raises(SystemExit) as exit_info:
-        app.main(tokens)
+        main_module.main(tokens)
     assert exit_info.value.code == 2
     err = capsys.readouterr().err
     assert "unrecognized arguments" in err
@@ -361,7 +361,7 @@ def test_flat_replay_of_v2_variance_reduction_is_byte_identical(saved_v1, tmp_pa
     report, _ = run_simulation(saved_v1["historical_data"], config, schema_version=2,
                                sampling=SamplingConfig(mode, scrambles))
     write_report(report, tmp_path / "source.json")
-    app.main(["--replay", "source.json", "--no-plot", "--report", "flat.json"])
+    main_module.main(["--replay", "source.json", "--no-plot", "--report", "flat.json"])
     replayed = _report("flat")
     assert replayed["schema_version"] == 2
     assert replayed["sampling"] == report["sampling"]
@@ -375,10 +375,10 @@ def test_flat_replay_of_v2_variance_reduction_is_byte_identical(saved_v1, tmp_pa
 
 
 def test_flat_replay_of_subcommand_report_keeps_run_configuration(fixture_csv, tmp_path):
-    app.main(["simulate", "--ticker", "AAA", "--prices-csv", str(fixture_csv), "--steps", "3",
+    main_module.main(["simulate", "--ticker", "AAA", "--prices-csv", str(fixture_csv), "--steps", "3",
               "--n-sims", "32", "--variance-reduction", "antithetic", "--report", "s.json",
               "--no-plot"])
-    app.main(["--replay", "s/report.json", "--no-plot", "--report", "flat.json"])
+    main_module.main(["--replay", "s/report.json", "--no-plot", "--report", "flat.json"])
     assert (tmp_path / "flat" / "report.json").read_bytes() == \
         (tmp_path / "s" / "report.json").read_bytes()
 
@@ -405,17 +405,17 @@ def _other_v2_reports(saved_v1, tmp_path) -> dict[str, Path]:
 def test_flat_replay_refuses_every_other_v2_kind_with_clear_error(saved_v1, tmp_path):
     for name, path in _other_v2_reports(saved_v1, tmp_path).items():
         with pytest.raises(ValueError, match="main.py replay") as error:
-            app.main(["--replay", path.name, "--no-plot", "--report", f"x-{name}.json"])
+            main_module.main(["--replay", path.name, "--no-plot", "--report", f"x-{name}.json"])
         assert "single-asset simulation" in str(error.value)
         assert not (tmp_path / f"x-{name}").exists()
         with pytest.raises(SystemExit, match="^Erro:.*main.py replay"):
-            app.cli(["--replay", path.name, "--no-plot", "--report", f"y-{name}.json"])
+            main_module.cli(["--replay", path.name, "--no-plot", "--report", f"y-{name}.json"])
 
 
 def test_flat_replay_of_v1_fixture_matches_except_environment(saved_v1, tmp_path):
     # The fixture's ``environment`` records the versions that wrote it; CI runs
     # other Python/numpy/pandas/scipy versions, so only that key is excluded.
-    app.main(["--replay", str(FIXTURE_V1), "--no-plot", "--report", "v1.json"])
+    main_module.main(["--replay", str(FIXTURE_V1), "--no-plot", "--report", "v1.json"])
     replayed = _report("v1")
     assert replayed["schema_version"] == 1 and "environment" in replayed
     assert _without_environment(replayed) == _without_environment(saved_v1)
@@ -456,7 +456,7 @@ def test_flat_replay_of_v1_fixture_matches_except_environment(saved_v1, tmp_path
 ])
 def test_simulate_rejects_invalid_combinations_before_any_data(extra, tmp_path, capsys):
     with pytest.raises(SystemExit) as exit_info:
-        app.main(["simulate", *extra, "--report", "never.json", "--no-plot"])
+        main_module.main(["simulate", *extra, "--report", "never.json", "--no-plot"])
     assert exit_info.value.code == 2
     assert "usage: main.py simulate" in capsys.readouterr().err
     assert not (tmp_path / "never").exists() and not (tmp_path / "c").exists()
@@ -465,7 +465,7 @@ def test_simulate_rejects_invalid_combinations_before_any_data(extra, tmp_path, 
 def test_simulate_weights_not_summing_to_one_is_an_error(tmp_path):
     _store_cache(tmp_path / "cache")
     with pytest.raises(ValueError, match="sum to 1"):
-        app.main(["simulate", "--assets", "AAA,BBB", "--correlation-from-history",
+        main_module.main(["simulate", "--assets", "AAA,BBB", "--correlation-from-history",
                   "--weights", "0.7,0.7", "--offline", "--period", "2y", "--cache-dir", "cache",
                   "--steps", "2", "--n-sims", "20", "--report", "w.json", "--no-plot"])
     assert not (tmp_path / "w").exists()
@@ -474,7 +474,7 @@ def test_simulate_weights_not_summing_to_one_is_an_error(tmp_path):
 
 def test_simulate_multi_asset_offline_from_store_built_cache(tmp_path, capsys):
     snapshots = _store_cache(tmp_path / "cache")
-    app.main(["simulate", "--assets", "aaa,BBB", "--correlation-from-history",
+    main_module.main(["simulate", "--assets", "aaa,BBB", "--correlation-from-history",
               "--weights", "0.25,0.75", "--offline", "--period", "2y", "--cache-dir", "cache",
               "--horizon", "0.5", "--steps", "4", "--n-sims", "200", "--seed", "7",
               "--report", "m.json", "--no-plot"])
@@ -506,7 +506,7 @@ def test_simulate_multi_asset_offline_from_store_built_cache(tmp_path, capsys):
 def test_simulate_offline_missing_cache_entry_is_an_error(tmp_path):
     _store_cache(tmp_path / "cache")
     with pytest.raises(FileNotFoundError, match="CCC"):
-        app.main(["simulate", "--assets", "AAA,CCC", "--correlation-from-history",
+        main_module.main(["simulate", "--assets", "AAA,CCC", "--correlation-from-history",
                   "--offline", "--period", "2y", "--cache-dir", "cache", "--steps", "2",
                   "--n-sims", "10", "--report", "m.json", "--no-plot"])
     assert not (tmp_path / "m").exists()
@@ -515,7 +515,7 @@ def test_simulate_offline_missing_cache_entry_is_an_error(tmp_path):
 @pytest.mark.parametrize("mode,extra", [("none", []), ("antithetic", []),
                                         ("qmc", ["--qmc-scrambles", "4"])])
 def test_simulate_single_asset_figures(fixture_csv, tmp_path, mode, extra):
-    app.main(["simulate", "--ticker", "AAA", "--prices-csv", str(fixture_csv), "--steps", "3",
+    main_module.main(["simulate", "--ticker", "AAA", "--prices-csv", str(fixture_csv), "--steps", "3",
               "--n-sims", "64", "--variance-reduction", mode, *extra, "--report", "s.json",
               "--no-plot"])
     assert _files("s") == ["convergence.png", "fan-chart.png", "loss-histogram.png",
@@ -535,9 +535,9 @@ def test_simulate_occupied_destination_is_not_overwritten(fixture_csv, tmp_path)
             "--n-sims", "10", "--no-plot"]
     for name in ("busy.json", "taken.json"):
         with pytest.raises(FileExistsError, match="Choose another --report"):
-            app.main([*base, "--report", name])
+            main_module.main([*base, "--report", name])
         with pytest.raises(SystemExit, match="^Erro:.*already exists"):
-            app.cli([*base, "--report", name])
+            main_module.cli([*base, "--report", name])
     assert _files("busy") == ["keep.txt"]
     assert (tmp_path / "taken.json").read_text(encoding="utf-8") == "taken"
     assert not (tmp_path / "taken").exists()
@@ -569,7 +569,7 @@ def _bs_reference(spot, strike, maturity, r, q, sigma, kind) -> float:
 ])
 def test_price_rejects_invalid_volatility_and_data_options(extra, tmp_path):
     with pytest.raises(SystemExit) as exit_info:
-        app.main(["price", "--kind", "call", "--strike", "100", "--maturity", "1",
+        main_module.main(["price", "--kind", "call", "--strike", "100", "--maturity", "1",
                   "--rate", "0.05", *extra, "--report", "p.json"])
     assert exit_info.value.code == 2
     assert not (tmp_path / "p").exists()
@@ -580,7 +580,7 @@ def test_price_requires_option_terms(missing, capsys):
     terms = {"--kind": "put", "--strike": "100", "--maturity": "1", "--rate": "0.01"}
     tokens = [token for key, value in terms.items() if key != missing for token in (key, value)]
     with pytest.raises(SystemExit) as exit_info:
-        app.main(["price", *tokens, "--vol", "0.2", "--spot", "100"])
+        main_module.main(["price", *tokens, "--vol", "0.2", "--spot", "100"])
     assert exit_info.value.code == 2
     assert missing in capsys.readouterr().err
 
@@ -588,7 +588,7 @@ def test_price_requires_option_terms(missing, capsys):
 @pytest.mark.parametrize("kind", ["call", "put"])
 def test_price_equals_bs_price_with_r_minus_q_and_records_measure(kind, tmp_path, capsys):
     spot, strike, maturity, r, q, sigma = 95.0, 100.0, 0.75, 0.04, 0.025, 0.3
-    app.main(["price", "--kind", kind, "--strike", repr(strike), "--maturity", repr(maturity),
+    main_module.main(["price", "--kind", kind, "--strike", repr(strike), "--maturity", repr(maturity),
               "--rate", repr(r), "--dividend-yield", repr(q), "--spot", repr(spot),
               "--vol", repr(sigma), "--report", "p.json"])
     out = capsys.readouterr().out
@@ -611,7 +611,7 @@ def test_price_equals_bs_price_with_r_minus_q_and_records_measure(kind, tmp_path
 
 
 def test_price_from_history_warns_on_stdout(fixture_csv, tmp_path, capsys):
-    app.main(["price", "--kind", "call", "--strike", "100", "--maturity", "1", "--rate", "0.02",
+    main_module.main(["price", "--kind", "call", "--strike", "100", "--maturity", "1", "--rate", "0.02",
               "--dividend-yield", "0.01", "--vol-from-history", "--ticker", "AAA",
               "--prices-csv", str(fixture_csv), "--report", "p.json"])
     out = capsys.readouterr().out
@@ -633,7 +633,7 @@ def test_price_from_history_warns_on_stdout(fixture_csv, tmp_path, capsys):
 def test_price_market_price_implied_volatility_recovers_sigma(kind, true_sigma, tmp_path):
     spot, strike, maturity, r, q = 100.0, 105.0, 0.5, 0.03, 0.01
     market = bs_price(spot, strike, maturity, r, q, true_sigma, kind)
-    app.main(["price", "--kind", kind, "--strike", repr(strike), "--maturity", repr(maturity),
+    main_module.main(["price", "--kind", kind, "--strike", repr(strike), "--maturity", repr(maturity),
               "--rate", repr(r), "--dividend-yield", repr(q), "--spot", repr(spot),
               "--vol", "0.2", "--market-price", repr(market), "--report", "iv.json"])
     implied = _report("iv")["results"]["implied_volatility"]
@@ -654,10 +654,10 @@ def test_price_market_price_outside_no_arbitrage_is_an_error(kind, strike, marke
     tokens = ["price", "--kind", kind, "--strike", strike, "--maturity", "1", "--rate", "0.05",
               "--spot", "100", "--vol", "0.2", "--market-price", market, "--report", "na.json"]
     with pytest.raises(ValueError, match="arbitrage"):
-        app.main(tokens)
+        main_module.main(tokens)
     assert not (tmp_path / "na").exists()
     with pytest.raises(SystemExit, match="^Erro:"):
-        app.cli(tokens)
+        main_module.cli(tokens)
 
 
 def test_price_does_not_depend_on_historical_drift(tmp_path):
@@ -670,7 +670,7 @@ def test_price_does_not_depend_on_historical_drift(tmp_path):
     for name, path in files.items():
         prices = pd.read_csv(path, index_col="date", parse_dates=True)["close"]
         estimates[name] = estimate_gbm_params(prices)
-        app.main(["price", "--kind", "call", "--strike", "100", "--maturity", "1",
+        main_module.main(["price", "--kind", "call", "--strike", "100", "--maturity", "1",
                   "--rate", "0.03", "--spot", "100", "--vol-from-history", "--ticker", "AAA",
                   "--prices-csv", str(path), "--report", f"{name}.json"])
     # Drifts differ by 252 * 0.0025 = 0.63 per year; volatilities agree.
@@ -689,7 +689,7 @@ def test_price_does_not_depend_on_historical_drift(tmp_path):
 
 def test_risk_of_v1_fixture_prints_risk_and_intervals(saved_v1, tmp_path, capsys):
     before = FIXTURE_V1.read_bytes()
-    app.main(["risk", str(FIXTURE_V1)])
+    main_module.main(["risk", str(FIXTURE_V1)])
     out = capsys.readouterr().out
     assert "schema v1, single_asset_gbm" in out
     risk = saved_v1["results"]["risk"]
@@ -704,10 +704,10 @@ def test_risk_of_v1_fixture_prints_risk_and_intervals(saved_v1, tmp_path, capsys
 @pytest.mark.parametrize("mode,has_intervals", [("none", True), ("antithetic", False)])
 def test_risk_of_v2_prints_risk_and_intervals_or_omission(fixture_csv, tmp_path, capsys,
                                                           mode, has_intervals):
-    app.main(["simulate", "--ticker", "AAA", "--prices-csv", str(fixture_csv), "--steps", "3",
+    main_module.main(["simulate", "--ticker", "AAA", "--prices-csv", str(fixture_csv), "--steps", "3",
               "--n-sims", "64", "--variance-reduction", mode, "--report", "s.json", "--no-plot"])
     capsys.readouterr()
-    app.main(["risk", "s/report.json"])
+    main_module.main(["risk", "s/report.json"])
     out = capsys.readouterr().out
     assert "schema v2, single_asset_gbm" in out
     assert f"Amostragem: {mode}" in out
@@ -720,28 +720,28 @@ def test_risk_rejects_tampered_report(saved_v1, tmp_path):
     tampered["results"]["risk"]["var"] += 1.0
     (tmp_path / "bad.json").write_text(json.dumps(tampered), encoding="utf-8")
     with pytest.raises(ValueError, match="mismatch"):
-        app.main(["risk", "bad.json"])
+        main_module.main(["risk", "bad.json"])
     with pytest.raises(ValueError, match="mismatch"):
-        app.main(["risk", "bad.json", "--plots", "plots"])
+        main_module.main(["risk", "bad.json", "--plots", "plots"])
     assert not (tmp_path / "plots").exists()
     with pytest.raises(SystemExit, match="^Erro:.*mismatch"):
-        app.cli(["risk", "bad.json"])
+        main_module.cli(["risk", "bad.json"])
 
 
 def test_risk_rejects_tampered_v2_snapshot(fixture_csv, tmp_path):
-    app.main(["simulate", "--ticker", "AAA", "--prices-csv", str(fixture_csv), "--steps", "2",
+    main_module.main(["simulate", "--ticker", "AAA", "--prices-csv", str(fixture_csv), "--steps", "2",
               "--n-sims", "16", "--report", "s.json", "--no-plot"])
     report = _report("s")
     report["historical_data"]["observations"][3]["close"] *= 1.01
     (tmp_path / "bad.json").write_text(json.dumps(report), encoding="utf-8")
     with pytest.raises(ValueError, match="checksum"):
-        app.main(["risk", "bad.json"])
+        main_module.main(["risk", "bad.json"])
 
 
 def test_risk_refuses_non_simulation_report(saved_v1, tmp_path):
     write_report(run_calibration(saved_v1["historical_data"]), tmp_path / "cal.json")
     with pytest.raises(ValueError, match="'calibration' report"):
-        app.main(["risk", "cal.json"])
+        main_module.main(["risk", "cal.json"])
 
 
 @pytest.mark.parametrize("existing", ["dir", "file"])
@@ -752,7 +752,7 @@ def test_risk_plots_into_existing_path_is_an_error(existing, tmp_path):
     else:
         target.write_text("x", encoding="utf-8")
     with pytest.raises(FileExistsError, match="--plots"):
-        app.main(["risk", str(FIXTURE_V1), "--plots", "plots"])
+        main_module.main(["risk", str(FIXTURE_V1), "--plots", "plots"])
     if existing == "dir":
         assert list(target.iterdir()) == []
     else:
@@ -760,17 +760,17 @@ def test_risk_plots_into_existing_path_is_an_error(existing, tmp_path):
 
 
 def test_risk_v1_plots_new_directory(tmp_path):
-    app.main(["risk", str(FIXTURE_V1), "--plots", "plots"])
+    main_module.main(["risk", str(FIXTURE_V1), "--plots", "plots"])
     assert _files("plots") == ["fan-chart.png", "loss-histogram.png"]
 
 
 def test_risk_multi_asset_prints_contributions(tmp_path, capsys):
     _store_cache(tmp_path / "cache")
-    app.main(["simulate", "--assets", "AAA,BBB", "--correlation-from-history",
+    main_module.main(["simulate", "--assets", "AAA,BBB", "--correlation-from-history",
               "--offline", "--period", "2y", "--cache-dir", "cache", "--steps", "2",
               "--n-sims", "100", "--report", "m.json", "--no-plot"])
     capsys.readouterr()
-    app.main(["risk", "m/report.json"])
+    main_module.main(["risk", "m/report.json"])
     out = capsys.readouterr().out
     contributions = _report("m")["results"]["cvar_contributions"]
     assert "schema v2, multi_asset_gbm" in out
@@ -784,7 +784,7 @@ def test_risk_multi_asset_prints_contributions(tmp_path, capsys):
 # -- 6. calibrate and diagnose -----------------------------------------------------
 
 def test_calibrate_writes_replayable_v2(fixture_csv, tmp_path, capsys):
-    app.main(["calibrate", "--ticker", "AAA", "--prices-csv", str(fixture_csv), "--level",
+    main_module.main(["calibrate", "--ticker", "AAA", "--prices-csv", str(fixture_csv), "--level",
               "0.9", "--seed", "5", "--report", "cal.json"])
     out = capsys.readouterr().out
     assert "Calibração GBM" in out and "IC 90%" in out
@@ -794,14 +794,14 @@ def test_calibrate_writes_replayable_v2(fixture_csv, tmp_path, capsys):
     assert report["configuration"] == {"level": 0.9, "seed": 5}
     assert report["run_configuration"]["sources"]["level"] == "cli"
     assert _files("cal") == ["report.json"]
-    app.main(["replay", "cal/report.json", "--report", "again.json"])
+    main_module.main(["replay", "cal/report.json", "--report", "again.json"])
     assert (tmp_path / "again" / "report.json").read_bytes() == \
         (tmp_path / "cal" / "report.json").read_bytes()
 
 
 @pytest.mark.parametrize("holm", [False, True])
 def test_diagnose_writes_replayable_v2_with_holm_recorded(fixture_csv, tmp_path, capsys, holm):
-    app.main(["diagnose", "--ticker", "AAA", "--prices-csv", str(fixture_csv),
+    main_module.main(["diagnose", "--ticker", "AAA", "--prices-csv", str(fixture_csv),
               *(["--holm"] if holm else []), "--report", "d.json"])
     out = capsys.readouterr().out
     assert ("p-valor Holm" in out) is holm
@@ -811,7 +811,7 @@ def test_diagnose_writes_replayable_v2_with_holm_recorded(fixture_csv, tmp_path,
     assert report["run_configuration"]["sources"]["holm"] == ("cli" if holm else "default")
     holm_values = report["results"]["gbm_diagnostics"]["multiple_testing"].get("holm")
     assert bool(holm_values) is holm
-    app.main(["replay", "d/report.json", "--report", "again.json"])
+    main_module.main(["replay", "d/report.json", "--report", "again.json"])
     assert (tmp_path / "again" / "report.json").read_bytes() == \
         (tmp_path / "d" / "report.json").read_bytes()
 
@@ -819,7 +819,7 @@ def test_diagnose_writes_replayable_v2_with_holm_recorded(fixture_csv, tmp_path,
 @pytest.mark.parametrize("name", ["calibrate", "diagnose"])
 def test_calibrate_and_diagnose_require_ticker(name):
     with pytest.raises(SystemExit) as exit_info:
-        app.main([name, "--prices-csv", "x.csv"])
+        main_module.main([name, "--prices-csv", "x.csv"])
     assert exit_info.value.code == 2
 
 
@@ -833,30 +833,30 @@ def _make_source(kind: str, tmp_path: Path, csv: Path) -> tuple[Path, list[str]]
         return FIXTURE_V1, figures
     if kind in ("none", "antithetic", "qmc"):
         extra = ["--qmc-scrambles", "4"] if kind == "qmc" else []
-        app.main(["simulate", "--ticker", "AAA", "--prices-csv", str(csv), *sim,
+        main_module.main(["simulate", "--ticker", "AAA", "--prices-csv", str(csv), *sim,
                   "--variance-reduction", kind, *extra, "--report", "src.json"])
     elif kind == "multi":
         _store_cache(tmp_path / "cache")
-        app.main(["simulate", "--assets", "AAA,BBB", "--correlation-from-history",
+        main_module.main(["simulate", "--assets", "AAA,BBB", "--correlation-from-history",
                   "--offline", "--period", "2y", "--cache-dir", "cache", *sim,
                   "--report", "src.json"])
         figures = ["correlation-heatmap.png", "fan-chart.png", "loss-histogram.png"]
     elif kind == "price_user":
-        app.main(["price", "--kind", "call", "--strike", "100", "--maturity", "1", "--rate",
+        main_module.main(["price", "--kind", "call", "--strike", "100", "--maturity", "1", "--rate",
                   "0.03", "--spot", "101", "--vol", "0.25", "--market-price", "12",
                   "--report", "src.json"])
         figures = []
     elif kind == "price_history":
-        app.main(["price", "--kind", "put", "--strike", "100", "--maturity", "0.5", "--rate",
+        main_module.main(["price", "--kind", "put", "--strike", "100", "--maturity", "0.5", "--rate",
                   "0.03", "--dividend-yield", "0.01", "--vol-from-history", "--ticker", "AAA",
                   "--prices-csv", str(csv), "--report", "src.json"])
         figures = []
     elif kind == "calibration":
-        app.main(["calibrate", "--ticker", "AAA", "--prices-csv", str(csv),
+        main_module.main(["calibrate", "--ticker", "AAA", "--prices-csv", str(csv),
                   "--report", "src.json"])
         figures = []
     elif kind == "diagnostics":
-        app.main(["diagnose", "--ticker", "AAA", "--prices-csv", str(csv), "--holm",
+        main_module.main(["diagnose", "--ticker", "AAA", "--prices-csv", str(csv), "--holm",
                   "--report", "src.json"])
         figures = []
     else:  # pragma: no cover
@@ -871,7 +871,7 @@ def test_replay_subcommand_reproduces_every_kind(kind, fixture_csv, tmp_path,
     source, figures = _make_source(kind, tmp_path, fixture_csv)
     before = source.read_bytes()
     capsys.readouterr()
-    app.main(["replay", str(source), "--report", "out.json", "--no-plot"])
+    main_module.main(["replay", str(source), "--report", "out.json", "--no-plot"])
     assert "Replay offline de" in capsys.readouterr().out
     replayed = tmp_path / "out" / "report.json"
     if kind == "v1":
@@ -884,7 +884,7 @@ def test_replay_subcommand_reproduces_every_kind(kind, fixture_csv, tmp_path,
     assert source.read_bytes() == before
     assert _files("out") == sorted(["report.json", *figures])
     with pytest.raises(FileExistsError):
-        app.main(["replay", str(source), "--report", "out.json", "--no-plot"])
+        main_module.main(["replay", str(source), "--report", "out.json", "--no-plot"])
 
 
 def test_replay_subcommand_rejects_tampered_v2(fixture_csv, tmp_path):
@@ -893,6 +893,166 @@ def test_replay_subcommand_rejects_tampered_v2(fixture_csv, tmp_path):
     report["parameters"]["sigma"] *= 1.001
     (tmp_path / "bad.json").write_text(json.dumps(report), encoding="utf-8")
     with pytest.raises(ValueError, match="mismatch"):
-        app.main(["replay", "bad.json", "--report", "out.json"])
+        main_module.main(["replay", "bad.json", "--report", "out.json"])
     assert not (tmp_path / "out").exists()
 
+
+
+# ============================================================================
+# Regressions of the independent E9.1 review (P3-1, P3-2, P3-4, P3-5, P3-7).
+# ============================================================================
+
+from gbm_cli import output  # noqa: E402
+
+SA_TICKERS = ["PETR4.SA", "VALE3.SA", "ITUB4.SA", "BBDC4.SA", "ABEV3.SA", "BBAS3.SA"]
+
+
+def _alternating_csv(path: Path, count: int = 61) -> Path:
+    """Closes alternating 100/101: constant squared log returns (undefined p-values)."""
+    dates = pd.bdate_range("2025-01-02", periods=count)
+    rows = "".join(f"{date.date().isoformat()},{100.0 if i % 2 == 0 else 101.0}\n"
+                   for i, date in enumerate(dates))
+    path.write_text("date,close\n" + rows, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("holm", [False, True])
+def test_p3_1_diagnose_prints_undefined_pvalues(tmp_path, capsys, holm):
+    csv = _alternating_csv(tmp_path / "alt.csv")
+    main_module.main(["diagnose", "--ticker", "ALT", "--prices-csv", str(csv),
+                      "--report", "d.json", *(["--holm"] if holm else [])])
+    out = capsys.readouterr().out
+    tests = _report("d")["results"]["gbm_diagnostics"]["tests"]
+    undefined = [test["name"] for test in tests if test["pvalue"] is None]
+    assert undefined  # the scenario of the finding: constant squared returns
+    for name in undefined:
+        line = next(line for line in out.splitlines() if line.startswith(f"  {name}:"))
+        assert line == f"  {name}: indefinido" + (" | indefinido" if holm else "")
+    main_module.main(["replay", "d/report.json", "--report", "r.json"])
+    assert (tmp_path / "r" / "report.json").read_bytes() == \
+        (tmp_path / "d" / "report.json").read_bytes()
+
+
+def test_p3_2_multi_asset_single_path_summary_risk_and_plots(tmp_path, capsys):
+    _store_cache(tmp_path / "cache")
+    main_module.main(["simulate", "--assets", "AAA,BBB", "--correlation-from-history",
+                      "--offline", "--period", "2y", "--cache-dir", "cache", "--steps", "2",
+                      "--n-sims", "1", "--report", "one.json", "--no-plot"])
+    rows = _report("one")["results"]["terminal_mean_by_asset"]
+    assert all(row["standard_error"] is None for row in rows)
+    out = capsys.readouterr().out
+    for row in rows:
+        assert f"  {row['ticker']}: {row['estimate']:.6g} vs {row['theoretical']:.6g} " \
+               "(EP indefinido)" in out
+    main_module.main(["risk", "one/report.json", "--plots", "plots"])
+    assert "(EP indefinido)" in capsys.readouterr().out
+    assert _files("plots") == ["correlation-heatmap.png", "fan-chart.png",
+                               "loss-histogram.png"]
+
+
+def test_p3_2_formatters_accept_undefined_estimates():
+    """Every optional SE/interval field that a report may hold as null."""
+    intervals = {"level": 0.95, "prob_loss": {"estimate": None, "lower": None, "upper": None},
+                 "var": {"estimate": 1.0, "lower": None, "upper": None, "note": "few"},
+                 "cvar": {"estimate": 2.0, "lower": None, "upper": None}}
+    lines = output.interval_lines(intervals, scope="s", unit_note="u")
+    assert lines[1] == "  P(perda): indefinido indefinido"
+    calibration = {
+        "parameters": {"n_returns": 3, "trading_days_per_year": 252, "mu": 0.1, "sigma": 0.2},
+        "historical_data": {"ticker": "AAA"}, "configuration": {"level": 0.95},
+        "results": {"drift_standard_error": {"method": "m", "interval": [None, None],
+                                             "se_mu": None},
+                    "sigma_chi2_interval": {"method": "c", "interval": None},
+                    "sigma_block_bootstrap_interval": {"method": "b",
+                                                       "interval": [0.1, None]}}}
+    text = output.calibration_summary(calibration)
+    assert "IC 95% de mu (m): indefinido (EP indefinido)" in text
+    assert "IC 95% de sigma (c): indefinido" in text
+    assert "IC 95% de sigma (b): indefinido" in text
+
+
+def _v2_source(saved_v1, tmp_path, sensitivity=None) -> Path:
+    config = SimulationConfig(**{**saved_v1["simulation"], "n_sims": 32})
+    report, _ = run_simulation(saved_v1["historical_data"], config, None, sensitivity,
+                               schema_version=2, sampling=SamplingConfig("none"))
+    write_report(report, tmp_path / "v2.json")
+    return tmp_path / "v2.json"
+
+
+@pytest.mark.parametrize("extra", [
+    ["--calibration-sensitivity"],
+    ["--out-of-sample", "--calibration-observations", "30"],
+])
+def test_p3_4_flat_replay_of_v2_refuses_overrides(saved_v1, tmp_path, capsys, extra):
+    _v2_source(saved_v1, tmp_path)
+    with pytest.raises(SystemExit) as exit_info:
+        main_module.main(["--replay", "v2.json", "--no-plot", "--report", "x.json", *extra])
+    assert exit_info.value.code == 2
+    err = capsys.readouterr().err
+    assert "run_configuration" in err and "main.py simulate" in err
+    assert not (tmp_path / "x").exists()
+
+
+def test_p3_4_flat_replay_of_v2_refuses_removing_saved_sensitivity(saved_v1, tmp_path, capsys):
+    source = _v2_source(saved_v1, tmp_path, {"mu_delta": 0.02, "sigma_relative_delta": 0.2,
+                                             "scenario_levels": 3})
+    with pytest.raises(SystemExit) as exit_info:
+        main_module.main(["--replay", "v2.json", "--no-calibration-sensitivity", "--no-plot",
+                          "--report", "x.json"])
+    assert exit_info.value.code == 2
+    assert "main.py simulate" in capsys.readouterr().err
+    main_module.main(["--replay", "v2.json", "--no-plot", "--report", "same.json"])
+    assert (tmp_path / "same" / "report.json").read_bytes() == source.read_bytes()
+
+
+def test_p3_4_flat_replay_of_v1_still_accepts_overrides(tmp_path):
+    main_module.main(["--replay", str(FIXTURE_V1), "--calibration-sensitivity",
+                      "--scenario-levels", "3", "--no-plot", "--report", "v1.json"])
+    replayed = _report("v1")
+    assert replayed["schema_version"] == 1
+    assert len(replayed["calibration_sensitivity"]["scenarios"]) == 9
+
+
+def _title_inside_figure(figure) -> bool:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    canvas = FigureCanvasAgg(figure)
+    canvas.draw()
+    box = figure.axes[0].title.get_window_extent(canvas.get_renderer())
+    width, height = canvas.get_width_height()
+    return box.x0 >= 0 and box.x1 <= width and box.y0 >= 0 and box.y1 <= height
+
+
+def test_p3_5_multi_asset_titles_fit_with_many_tickers(tmp_path):
+    rng = np.random.default_rng(5)
+    common = rng.normal(0.0, 0.01, 80)
+    assets = {ticker: _synthetic_snapshot(ticker, common + rng.normal(0, 0.01, 80))
+              for ticker in SA_TICKERS}
+    report, _, values = run_multi_asset_simulation(
+        {"tickers": SA_TICKERS, "assets": assets}, SimulationConfig(1.0, 3, 1000, 1, 0.95))
+    import matplotlib.pyplot as plt
+    for name, build in output.multi_asset_figure_jobs(report, values)[:2]:
+        figure = build(tmp_path / name)
+        try:
+            title = figure.axes[0].get_title()
+            assert "PETR4.SA, VALE3.SA, ITUB4.SA +3" in title and "BBAS3.SA" not in title
+            assert _title_inside_figure(figure), (name, title)
+        finally:
+            plt.close(figure)
+
+
+def test_p3_5_ticker_label_abbreviates_after_three():
+    assert output.ticker_label(["A", "B"]) == "A, B"
+    assert output.ticker_label(["A", "B", "C"]) == "A, B, C"
+    assert output.ticker_label(["A", "B", "C", "D", "E"]) == "A, B, C +2"
+
+
+def test_p3_7_cli_package_is_gbm_cli_not_app():
+    import gbm_cli
+    from gbm_cli import commands
+
+    assert Path(gbm_cli.__file__).resolve().parent == ROOT / "src" / "gbm_cli"
+    assert not (ROOT / "src" / "app").exists()
+    assert commands.run is not None
+    source = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert "from gbm_cli" in source and "from app" not in source

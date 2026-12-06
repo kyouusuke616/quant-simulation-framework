@@ -14,6 +14,16 @@ whose defaults are all ``argparse.SUPPRESS``: an option present in that
 namespace was typed on the command line (independent of its value, so an
 explicit value equal to the default still counts as ``"cli"``).
 
+The command line can undo any file value: flags have a negative form
+(``--no-holm``, ``--no-offline``, ``--plot`` for ``no_plot``, ...) and
+``--no-weights``/``--no-spot``/``--no-market-price`` clear a file value.
+Mutually exclusive options set from different sources resolve as "CLI
+wins": when an option of one side is active on the command line, the active
+options of the other side that came from the file are reset to their
+default and recorded as ``"overridden_by_cli"`` in ``sources`` (e.g.
+``ticker`` in the file and ``--assets`` on the command line). Conflicts
+within one source remain errors of the subcommand.
+
 Reading TOML requires ``tomllib`` (Python 3.11+). On Python 3.10 the file is
 refused with a clear error; ``tomli`` is neither imported nor installed.
 """
@@ -30,6 +40,42 @@ from typing import Any
 #: Options whose TOML value may also be an array (joined with commas).
 LIST_OPTIONS = frozenset({"assets", "weights"})
 
+#: Provenance of an option discarded because a conflicting option was typed.
+OVERRIDDEN = "overridden_by_cli"
+
+#: Two sides of options that exclude each other (see ``resolve``).
+Exclusive = tuple[tuple[str, ...], tuple[str, ...]]
+
+
+class UnsetAction(argparse.Action):
+    """``--no-X``: clear option ``X`` (e.g. a value set by ``--config``).
+
+    It shares the ``dest`` of ``--X`` and is not a configuration key.
+    """
+
+    def __init__(self, option_strings: list[str], dest: str, default: Any = None,
+                 help: str | None = None) -> None:
+        super().__init__(option_strings, dest, nargs=0, default=default, help=help)
+
+    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace,
+                 values: Any, option_string: str | None = None) -> None:
+        setattr(namespace, self.dest, None)
+
+
+class PlotAction(argparse.Action):
+    """``--no-plot`` / ``--plot``: one ``no_plot`` flag settable either way."""
+
+    def __init__(self, option_strings: list[str], dest: str, default: Any = False,
+                 help: str | None = None) -> None:
+        super().__init__(option_strings, dest, nargs=0, default=default, help=help)
+
+    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace,
+                 values: Any, option_string: str | None = None) -> None:
+        setattr(namespace, self.dest, option_string != "--plot")
+
+    def format_usage(self) -> str:
+        return " | ".join(self.option_strings)
+
 
 def option_actions(parser: argparse.ArgumentParser) -> dict[str, argparse.Action]:
     """Optional (non-positional) actions keyed by their configuration name.
@@ -41,7 +87,7 @@ def option_actions(parser: argparse.ArgumentParser) -> dict[str, argparse.Action
     result = {}
     for action in parser._actions:  # argparse exposes no public iterator
         longs = [option for option in action.option_strings if option.startswith("--")]
-        if not longs or isinstance(action, argparse._HelpAction):
+        if not longs or isinstance(action, (argparse._HelpAction, UnsetAction)):
             continue
         name = longs[0][2:].replace("-", "_")
         if name == "config":
@@ -135,11 +181,17 @@ def convert_value(name: str, action: argparse.Action, value: Any) -> Any:
 
 def resolve(args: argparse.Namespace, given: argparse.Namespace,
             parser: argparse.ArgumentParser, subcommand: str,
-            subcommands: Iterable[str]) -> dict[str, Any]:
+            subcommands: Iterable[str], exclusive: Iterable[Exclusive] = (),
+            inactive: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Apply CLI > file > default to ``args`` and return ``run_configuration``.
 
     ``args`` is the namespace parsed with real defaults; ``given`` the one
     parsed with suppressed defaults (only options typed on the command line).
+    ``exclusive`` lists pairs of option sides that exclude each other; an
+    option is active when its value is not ``None``/``False`` nor its
+    ``inactive`` value (e.g. ``variance_reduction = "none"``). If a side has
+    an active option from the command line, the active file options of the
+    other side are reset to their default with source ``"overridden_by_cli"``.
     Returns ``{"config_file", "config_sha256", "sources"}``.
     """
     actions = option_actions(parser)
@@ -164,5 +216,19 @@ def resolve(args: argparse.Namespace, given: argparse.Namespace,
             sources[name] = "file"
         else:
             sources[name] = "default"
+    inactive = dict(inactive or {})
+
+    def active(name: str) -> bool:
+        value = getattr(args, name)
+        return (value is not None and value is not False
+                and not (name in inactive and value == inactive[name]))
+
+    for side_a, side_b in exclusive:
+        for winner, loser in ((side_a, side_b), (side_b, side_a)):
+            if any(sources[name] == "cli" and active(name) for name in winner):
+                for name in loser:
+                    if sources[name] == "file" and active(name):
+                        setattr(args, name, actions[name].default)
+                        sources[name] = OVERRIDDEN
     return {"config_file": None if config_path is None else str(config_path),
             "config_sha256": sha, "sources": sources}
