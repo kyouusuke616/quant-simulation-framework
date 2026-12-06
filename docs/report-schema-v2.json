@@ -521,7 +521,7 @@
     "report_kind": {"enum": ["simulation", "pricing", "calibration", "diagnostics"]},
     "run_configuration": {
       "type": "object",
-      "description": "Optional provenance of the run options, stored as given and not compared on replay. Expected form (only the type is validated): {config_file: string|null, config_sha256: string|null, sources: {option: cli|file|default}}."
+      "description": "Optional provenance of the run options, stored as given and not compared on replay. Expected form (only the type is validated): {config_file: string|null, config_sha256: string|null, sources: {option: cli|file|default|overridden_by_cli}}; overridden_by_cli marks a file value discarded because the CLI set the other side of an exclusive group."
     },
     "environment": {
       "type": "object",

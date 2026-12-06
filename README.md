@@ -173,13 +173,14 @@ convergence reference do not apply there.
 monte-carlo-gbm/
 ├── README.md
 ├── pyproject.toml
-├── main.py                  # Simulation and replay CLI
+├── main.py                  # CLI: flat flags (v1) and subcommands (v2)
 ├── src/
 │   ├── simulation/          # GBM paths, plots and JSON reports
 │   ├── calibration/         # Historical prices, estimates, parameter uncertainty, providers, snapshot cache
 │   ├── risk/                # Terminal loss statistics
 │   ├── validation/          # Analytical benchmarks, convergence, backtests, sensitivity, GBM diagnostics
 │   ├── pricing/             # Black-Scholes-Merton prices, Greeks and implied volatility (risk-neutral)
+│   ├── gbm_cli/             # Subcommands, --config, data sources and report publishing
 │   └── forecasting/         # Experimental volatility forecasting (python -m forecasting)
 ├── tests/                   # Offline tests, including test_gbm.py and test_statistics.py
 ├── notebooks/research.ipynb # Empty research workspace
@@ -576,11 +577,80 @@ a seed alone does not guarantee equality across NumPy versions. The report
 records versions but does not install or pin them. The checksum detects changes
 to the stored observations; it does not authenticate the provider.
 
-### Report schema v2 (opt-in, Python API)
+### CLI subcommands
 
-The CLI still writes schema v1 reports, unchanged byte for byte. Schema v2 is
-available from Python and is described by
-[`docs/report-schema-v2.json`](docs/report-schema-v2.json):
+Without a subcommand, `main.py` behaves exactly as before. That covers the
+flat flags, `--replay`, `--next-session` and `--offline`/`--prices-csv`/`--cache-dir`,
+and the flat mode keeps writing schema v1. If the first argument is a
+subcommand, the run writes a schema v2 report:
+
+```bash
+python main.py simulate --ticker PETR4.SA --variance-reduction antithetic --n-sims 10000 --report reports/petr4-anti.json
+python main.py simulate --assets PETR4.SA,VALE3.SA --correlation-from-history --weights 0.6,0.4 --report reports/pair.json
+python main.py price --kind call --strike 40 --maturity 0.5 --rate 0.10 --vol 0.35 --spot 38 --report reports/call.json
+python main.py price --kind put --strike 40 --maturity 0.5 --rate 0.10 --vol-from-history --ticker PETR4.SA --report reports/put.json
+python main.py calibrate --ticker PETR4.SA --report reports/calib.json
+python main.py diagnose --ticker PETR4.SA --holm --report reports/diag.json
+python main.py risk reports/petr4-anti/report.json --plots reports/petr4-anti-plots
+python main.py replay reports/pair/report.json --report reports/pair-replay.json --no-plot
+```
+
+- `simulate`
+  - `--model gbm` is the only model with a replayable v2 builder. Merton,
+    Kou, Heston and GARCH-t have reviewed simulators but no report builder yet.
+  - `--variance-reduction none|antithetic|qmc`. The control variate is an
+    estimator, not a sampling mode.
+  - `--assets` requires `--correlation-from-history`; no correlation is
+    assumed implicitly. Weights are initial portfolio weights (equal by
+    default), the portfolio is buy-and-hold with initial value 1.0, and all
+    assets are treated as being in the same currency.
+- `price`
+  - Black-Scholes analytic price, Greeks and, with `--market-price`, the
+    implied volatility. This is the risk-neutral measure: drift `r - q`.
+  - Give exactly one of `--vol` or `--vol-from-history`. The second prints a
+    warning: historical volatility is a proxy, not implied volatility.
+  - The historical `mu` is never used. The report records `measure`, `r`,
+    `q` and `sigma_source`.
+- `risk REPORT`: replays a saved simulation report offline and prints risk,
+  estimator CIs and CVaR contributions. `--plots DIR` (a new directory) saves
+  the loss histogram, the fan chart and, for portfolios, the correlation
+  heatmap.
+- `calibrate` and `diagnose`: GBM parameter uncertainty (E7.2) and adequacy
+  tests (E7.1) as replayable reports.
+- `replay REPORT`: reruns any supported v1/v2 report offline with its saved
+  settings and publishes it to a new destination.
+
+Every subcommand accepts `--config run.toml`, with one table per subcommand
+and keys named after the options (`n_sims`, `variance_reduction`, …). The
+file needs `tomllib` (Python 3.11+); on Python 3.10 it is rejected with a
+clear error.
+
+Precedence is CLI > file > default:
+
+- Flags can be turned off from the CLI (`--no-holm`, `--plot`, …).
+- File values can be removed (`--no-weights`, `--no-spot`, …).
+- A CLI choice on one side of an exclusive group discards the file's other
+  side, recorded as `overridden_by_cli`.
+
+The report's `run_configuration` records the config file, its SHA-256 and the
+source of every option.
+
+A flat `--replay` of a v2 single-asset simulation reruns it with the same
+sampling and writes v2. Other v2 report kinds must use `main.py replay`.
+
+### Report schema v2
+
+Subcommands write schema v2 reports. The flat mode writes v1, unchanged byte
+for byte. v2 is described by [`docs/report-schema-v2.json`](docs/report-schema-v2.json),
+with one schema branch per `(report_kind, model)` pair:
+
+- simulation, single-asset GBM;
+- simulation, multi-asset GBM;
+- pricing, Black-Scholes analytic;
+- calibration;
+- diagnostics.
+
+From Python:
 
 ```python
 from simulation.report import (SamplingConfig, SimulationConfig, run_simulation,
@@ -620,14 +690,13 @@ Reading and replay:
 
 Limitations:
 
-- Only `single_asset_gbm` has a v2 builder. The other model names in the
-  schema are reserved for later integration.
-- `main.py --replay` does not yet understand v2. Pending subcommands (E9.1).
+- Simulation builders exist only for single-asset and multi-asset GBM. Other
+  model names in the schema are reserved for later integration.
 
 ### Report plots (library)
 
-`src/simulation/report_plots.py` adds four dark-style Matplotlib figures. The
-CLI does not save them yet.
+`src/simulation/report_plots.py` adds four dark-style Matplotlib figures, which
+`simulate`, `replay` and `risk --plots` save:
 
 - `plot_fan_chart`: simulated price percentiles 5/25/50/75/95 over time. These
   are distribution percentiles, not confidence intervals.
@@ -1026,9 +1095,9 @@ implemented yet; see `docs/plano-expansao.md`.
 - [x] Experimental causal volatility forecasting
 - [x] European option pricing: analytical Black-Scholes-Merton prices, Greeks and implied volatility
 - [x] Variance reduction: antithetic variates, control variates and randomized QMC (scrambled Sobol + Brownian bridge) with correct standard errors (`src/simulation/variance_reduction.py`)
-- [x] Report schema v2 (opt-in from Python; v1 stays the CLI default) and report plots: fan chart, loss histogram with CI bands, variance-reduction convergence, correlation heatmap
+- [x] Report schema v2 (written by the CLI subcommands; the flat mode keeps v1) and report plots: fan chart, loss histogram with CI bands, variance-reduction convergence, correlation heatmap
 - [x] GBM adequacy diagnostics (JB, Anderson-Darling, Ljung-Box, ARCH-LM, moments, optional Holm), calibration uncertainty of `mu`/`sigma` with risk propagation, and offline/CSV data with a hashed snapshot cache (`src/validation/diagnostics.py`, `src/calibration/uncertainty.py`, `src/calibration/{providers,cache}.py`; diagnostics/uncertainty are library only)
-- [ ] CLI subcommands (`simulate|price|risk|calibrate|diagnose|replay`) and `--config run.toml`
+- [x] CLI subcommands (`simulate|price|risk|calibrate|diagnose|replay`) and `--config run.toml`, with the flat-flag mode unchanged
 - [ ] Monte Carlo European pricing compared with Black-Scholes
 - [x] Correlated multi-asset simulation: exact correlated GBM, buy-and-hold portfolio value, multi-asset calibration and CVaR contributions (`src/simulation/multi_asset.py`, `src/calibration/multi_asset.py`, `src/risk/decomposition.py`; library only, not yet in the CLI/report)
 - [x] Jump-diffusion models: exact Merton and Kou simulators with analytical moments/mixture law, Merton jump MLE with identifiability warnings, and the Merton (1976) series price under Q (`src/simulation/jump_diffusion.py`, `src/validation/jump_theory.py`, `src/calibration/jumps.py`, `src/pricing/merton.py`; library only, not yet in the CLI/report)
