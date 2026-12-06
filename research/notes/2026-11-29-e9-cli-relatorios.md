@@ -3,11 +3,11 @@ projeto: quant-simulation-framework
 data: 2026-11-29
 tipo: registro-de-entrega
 epico: E9 (CLI, relatórios e visualização)
-estado: E9.2 e E9.3 concluídos e revisados; E9.1 bloqueado; E9.4 fora de escopo
+estado: E9.1, E9.2 e E9.3 concluídos e revisados (E9.1 em 2026-12-06); E9.4 fora de escopo
 branch: claude/serene-clarke-qqq11r
 ---
 
-# E9 — relatórios v2 e gráficos (E9.2, E9.3); E9.1 bloqueado
+# E9 — relatórios v2, gráficos e subcomandos do CLI (E9.1–E9.3)
 
 ## Objetivo
 
@@ -114,3 +114,81 @@ dois especialistas ativos ao mesmo tempo:
   - Suíte rápida: 3193 passed, 1 skipped, 45 deselected.
 - **Obsidian:** vault não acessível nesta sessão de nuvem; este arquivo é o
   rascunho do registro.
+
+## Atualização 2026-12-06 — E9.1 (subcomandos do CLI)
+
+### Liberação
+- Em 2026-12-06 a §15 passou a marcar E7.1–E7.3 e E4.1–E4.4 como concluídos e revisados.
+- A sessão do E7 estava encerrada, sem trabalho pendente.
+- Entre 2026-11-29 e 2026-12-05, verificações agendadas mantiveram o `main.py`
+  intocado enquanto o E7 seguia em andamento.
+
+### Fluxo e commits
+1. `backend_quant` → construtores v2 por `report_kind` (`e2455ed`). A revisão
+   aprovou com P3; as correções vieram em `b27a94b`.
+2. `frontend` → CLI (`502423f`).
+3. `testador_quant` → testes (`47abbb5`), em paralelo com o `revisor_quant`.
+4. `corretor` → P3-1..P3-5 e P3-7 (`ebab9ff`) e depois N1 (`f2dfff6`).
+5. O principal corrigiu N2 e o README (`1d5c248`).
+6. As re-revisões aprovaram, sem achados restantes.
+
+Todos os papéis foram acionados por delegação por instruções.
+
+### Decisões
+- **Modo plano idêntico.** Sem subcomando, o comportamento não muda e
+  continua gravando v1. Os subcomandos gravam v2.
+- **Simulação.** `simulate --model` só aceita `gbm`, único modelo com
+  construtor v2 replayável. Merton, Kou, Heston e GARCH-t estão revisados,
+  mas ficam pendentes de construtor.
+- **Multiativo.** Exige `--correlation-from-history`: nenhuma correlação é
+  assumida implicitamente. Pesos iniciais buy-and-hold com V0 = 1, mesma
+  moeda e sem câmbio.
+- **Preço.** `price` cobre só BS analítico e volatilidade implícita, sob Q
+  (`r − q`). A volatilidade vem de `--vol` ou de `--vol-from-history`, nunca
+  dos dois; o segundo emite o aviso P≠Q. O `mu` histórico nunca é usado.
+- **Calibração e diagnóstico.** `calibrate` (E7.2) e `diagnose` (E7.1) gravam
+  relatórios replayáveis.
+- **`--config`.**
+  - Precedência CLI > arquivo > padrão.
+  - O CLI desliga flags (`--no-…`), remove valores (`--no-weights`…) e vence
+    grupos exclusivos; o lado descartado fica registrado como `overridden_by_cli`.
+  - Usa `tomllib` no 3.11+. No 3.10 dá erro claro; `tomli` não foi
+    adicionado e `pyproject.toml` não mudou.
+- **P2-1.** O `--replay` plano de um v2 refaz com o mesmo `sampling`. Com
+  overrides, ou para outros tipos de relatório, o usuário é direcionado a
+  `main.py replay`/`simulate`.
+- **Pacote.** Renomeado de `app` para `gbm_cli`, para evitar colisão no
+  site-packages.
+
+### Testes realmente executados (HEAD `f2dfff6`)
+- `pytest -q` (completa): **3688 passed, 1 skipped**, 51 subtests.
+- `pytest -q -m "not slow"`: **3639 passed, 1 skipped, 49 deselected**.
+- `ruff check`: OK. `mypy`: OK, 121 arquivos.
+- `main.py --help`: sem diff em relação a `b27a94b`.
+- `<sub> --help` dos 6 subcomandos: OK.
+- Replay offline da fixture v1 para destinos novos: pelo `--replay` plano e
+  pelo `replay`, ambos **byte-idênticos** à fixture. VaR 18.98077371857688,
+  CVaR 24.01614892186156.
+- O revisor confirmou, com reprodução:
+  - `s0` na última data comum;
+  - Σ C_i = CVaR;
+  - preço BSM igual à fórmula independente, invariante ao `mu`;
+  - gregas iguais às diferenças finitas;
+  - schema `anyOf` rejeitando a mistura de ramos.
+
+### Limitações e pendências
+- **Construtores v2:** faltam para Merton, Kou, Heston e GARCH-t.
+- **Gráficos:** QQ-plot (o E7.1 está concluído, mas o gráfico não foi
+  implementado) e superfície de volatilidade implícita (E3.3).
+- **Precificação:** `price` por MC e `--compare` aguardam o E3.3+ e o E3.9.
+- **P3 abertos:**
+  - P3-6: duplicação entre o `main.py` legado e o `gbm_cli`.
+  - P3-c: `calibration/data.py` aceita chaves extras no topo do snapshot
+    multiativo (o schema rejeita).
+- **Ambiente:**
+  - Os testes com TOML real são pulados no 3.10; o caminho de erro é coberto
+    por simulação de versão.
+  - Não houve execução real em Python 3.10/3.12 nem com outras versões de
+    numpy, pandas e scipy.
+- **Custo:** `risk --plots` e `replay` executam o modelo duas vezes, uma para
+  validar e outra para refazer.
